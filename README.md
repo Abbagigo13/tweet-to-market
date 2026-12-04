@@ -2,8 +2,6 @@
 
 Turn any tweet into a USDC prediction market on Solana. This repo holds the web app (landing site, docs, markets feed, market page, create flow) and the written spec for the Solana program.
 
-Built with [Arc Studio](https://studio.arc.io)
-
 ## Status
 
 The app runs a local sandbox: markets, trades and balances live in your browser with test USDC, using the same pool math as the program spec. The Solana devnet program is built separately in Solana Playground and will replace the sandbox.
