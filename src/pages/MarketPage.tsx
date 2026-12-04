@@ -1,0 +1,309 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { AnimatePresence, motion } from 'framer-motion'
+import { ArrowLeft, Check, Copy, ExternalLink } from 'lucide-react'
+import { Empty, ErrorNote, OddsChart, StatusBadge, Stat, Ticker } from '@/components/ui'
+import { SettlePanel, TradePanel } from '@/components/Trade'
+import { addLiquidity, creatorStats, getPosition, removeLiquidity, useNow, useSandbox, type Market } from '@/lib/store'
+import { priceYes, totalBps } from '@/lib/pool'
+import { cents, parseInput, timeLeft, tweetIdFromUrl, usd } from '@/lib/format'
+import { buildShareLink } from '@/lib/share'
+
+function useShareUrl(path: string) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void buildShareLink(path).then((u) => {
+      if (live) setUrl(u)
+    })
+    return () => {
+      live = false
+    }
+  }, [path])
+  return url
+}
+
+function Card({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="hairline bg-ink-2 p-5">
+      <p className="label mb-3">{title}</p>
+      {children}
+    </section>
+  )
+}
+
+function CreatorCard({ m }: { m: Market }) {
+  const s = useSandbox()
+  const stats = creatorStats(s)
+  const pos = getPosition(s, m.id)
+  if (!m.mine) {
+    return (
+      <Card title="Creator">
+        <p className="text-sm text-bone-dim">
+          This is a sample market, so there is no creator record. For onchain markets this card shows how many markets the creator opened, resolved, resolved invalid, or left unresolved, plus whether they trade their own market.
+        </p>
+      </Card>
+    )
+  }
+  const bondText: Record<Market['bondState'], string> = {
+    held: 'Locked until you resolve',
+    claimable: 'Ready to claim',
+    paid: 'Returned',
+    forfeited: 'Forfeited to the pool',
+  }
+  return (
+    <Card title="Creator">
+      <div className="grid grid-cols-2 gap-px bg-line text-sm sm:grid-cols-4">
+        {[
+          ['Created', stats.created],
+          ['Resolved', stats.resolved],
+          ['Invalid', stats.invalid],
+          ['Left unresolved', stats.voided],
+        ].map(([k, v]) => (
+          <div key={k as string} className="bg-ink-2 py-1 pr-3">
+            <p className="text-bone-mute">{k}</p>
+            <p className="num mt-1 text-lg font-semibold">{v}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-4 space-y-2 border-t border-line pt-3 text-sm">
+        <div className="flex justify-between gap-4"><span className="text-bone-dim">Bond ({usd(m.bond)} USDC)</span><span>{bondText[m.bondState]}</span></div>
+        <div className="flex justify-between gap-4">
+          <span className="text-bone-dim">Own trades in this market</span>
+          <span className="num">{pos.yes === 0n && pos.no === 0n ? 'None' : `YES ${usd(pos.yes)} / NO ${usd(pos.no)}`}</span>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function Liquidity({ m }: { m: Market }) {
+  const s = useSandbox()
+  const pos = getPosition(s, m.id)
+  const [amt, setAmt] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
+  const open = m.status === 'open'
+  const raw = parseInput(amt)
+  const act = (r: { ok: boolean } & { error?: string }, msg: string) => {
+    setErr(r.ok ? null : (r.error ?? 'Failed'))
+    setOk(r.ok ? msg : null)
+    if (r.ok) setAmt('')
+  }
+  return (
+    <Card title="Liquidity">
+      <div className="grid grid-cols-2 gap-px bg-line text-sm">
+        <div className="bg-ink-2 pr-3">
+          <p className="text-bone-mute">Pool backing</p>
+          <p className="num mt-1 text-lg font-semibold">${usd(m.pool.sets)}</p>
+        </div>
+        <div className="bg-ink-2 pl-3">
+          <p className="text-bone-mute">Your LP shares</p>
+          <p className="num mt-1 text-lg font-semibold">{usd(pos.lp)}</p>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-bone-mute">Liquidity providers earn the LP share of every trade fee, paid straight into the pool. Creator and protocol fees are separate.</p>
+      <div className="mt-4 flex gap-2">
+        <input
+          aria-label="USDC to add"
+          inputMode="decimal"
+          placeholder="USDC"
+          value={amt}
+          onChange={(e) => /^\d*\.?\d{0,6}$/.test(e.target.value) && setAmt(e.target.value)}
+          className="num hairline min-h-[44px] min-w-0 flex-1 bg-ink px-3 text-sm outline-none focus:border-signal"
+        />
+        <button className="btn btn-ghost" disabled={!open || !raw} onClick={() => raw && act(addLiquidity(m.id, raw), 'Liquidity added')}>
+          Add
+        </button>
+      </div>
+      <button
+        className="mt-2 w-full min-h-[44px] border border-line text-sm text-bone-dim hover:border-signal hover:text-signal disabled:opacity-40"
+        disabled={pos.lp <= 0n}
+        onClick={() => act(removeLiquidity(m.id, pos.lp), 'Liquidity removed. Shares credited to your position.')}
+      >
+        Remove all my liquidity
+      </button>
+      {err && <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>}
+      {ok && <p className="mt-3 flex items-center gap-2 text-sm text-ok" role="status"><Check size={14} /> {ok}</p>}
+    </Card>
+  )
+}
+
+export default function MarketPage() {
+  const { id = '' } = useParams()
+  const s = useSandbox()
+  const now = useNow(1000)
+  const [sheet, setSheet] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const shareUrl = useShareUrl(`/app/market/${id}`)
+  const m = s.markets.find((x) => x.id === id)
+
+  useEffect(() => {
+    if (!sheet) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setSheet(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sheet])
+
+  if (!m) {
+    return (
+      <Empty
+        title="Market not found"
+        body="It may have been created in another browser, or the sandbox was reset."
+        action={<Link to="/app" className="btn btn-primary">Back to markets</Link>}
+      />
+    )
+  }
+
+  const pos = getPosition(s, m.id)
+  const y = priceYes(m.pool)
+  const tradable = m.status === 'open' && now < m.closeTs
+  const tweetId = tweetIdFromUrl(m.tweetUrl)
+  const value = (Number(pos.yes) * y + Number(pos.no) * (1 - y)) / 1e6
+  const activity = s.activity.filter((a) => a.marketId === m.id).slice(0, 8)
+
+  const copy = async () => {
+    if (!shareUrl) return
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
+  return (
+    <div>
+      <Link to="/app" className="inline-flex min-h-[44px] items-center gap-2 text-sm text-bone-dim hover:text-bone">
+        <ArrowLeft size={16} /> Markets
+      </Link>
+
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <StatusBadge m={m} now={now} />
+        {m.mine && <span className="label border border-line-strong px-2 py-1">You created this</span>}
+        {m.sample && <span className="label">Sample</span>}
+      </div>
+      <h1 className="mt-4 max-w-3xl text-3xl font-bold leading-tight tracking-tight md:text-4xl">{m.question}</h1>
+      <div className="mt-4 flex flex-wrap items-center gap-4 text-sm text-bone-dim">
+        {m.tweetUrl && (
+          <a href={m.tweetUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center gap-1.5 hover:text-signal">
+            Source tweet{tweetId ? <span className="num text-bone-mute"> {tweetId.slice(-6)}</span> : null} <ExternalLink size={14} />
+          </a>
+        )}
+        <button onClick={() => void copy()} disabled={!shareUrl} className="inline-flex min-h-[44px] items-center gap-1.5 hover:text-bone disabled:opacity-40">
+          {copied ? <Check size={14} className="text-ok" /> : <Copy size={14} />} {copied ? 'Link copied' : 'Copy market link'}
+        </button>
+      </div>
+
+      <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_380px]">
+        <div className="min-w-0 space-y-6">
+          <section className="hairline bg-ink-2 p-5">
+            <div className="flex items-end justify-between">
+              <div>
+                <p className="label">Yes</p>
+                <p className="text-5xl font-semibold text-signal md:text-6xl"><Ticker value={y * 100} format={(n) => `${Math.round(n)}c`} /></p>
+              </div>
+              <div className="text-right">
+                <p className="label">No</p>
+                <p className="text-5xl font-semibold text-cool md:text-6xl"><Ticker value={(1 - y) * 100} format={(n) => `${Math.round(n)}c`} /></p>
+              </div>
+            </div>
+            <div className="mt-6">
+              <OddsChart data={m.history} />
+              <p className="mt-2 text-xs text-bone-mute">YES price over time. {m.history.length < 2 ? 'No trades yet.' : `${m.tradeCount} trades.`}</p>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
+            <Stat label="Volume" value={`$${usd(m.volume)}`} />
+            <Stat label="Pool backing" value={`$${usd(m.pool.sets)}`} />
+            <Stat label="Fees" value={`${Number(totalBps(m.fees)) / 100}%`} sub="Fixed at creation" />
+            <Stat label={m.status === 'open' ? (now < m.closeTs ? 'Closes in' : 'Closed') : 'Settled'} value={m.status === 'open' && now < m.closeTs ? timeLeft(m.closeTs, now) : '--'} />
+          </div>
+
+          <Card title="Resolution rule">
+            <p className="text-bone">{m.criteria || 'No rule provided.'}</p>
+            <p className="mt-3 text-xs text-bone-mute">
+              The creator decides the outcome after close. If they do not resolve within {Math.round((m.resolveDeadline - m.closeTs) / 86400)} days, anyone can void the market.
+            </p>
+          </Card>
+
+          <Card title="Your position">
+            {pos.yes === 0n && pos.no === 0n && pos.lp === 0n ? (
+              <p className="text-sm text-bone-mute">You hold nothing in this market yet.</p>
+            ) : (
+              <div className="grid grid-cols-3 gap-px bg-line text-sm">
+                <div className="bg-ink-2 pr-3"><p className="text-bone-mute">YES</p><p className="num mt-1 text-lg font-semibold text-signal">{usd(pos.yes)}</p></div>
+                <div className="bg-ink-2 px-3"><p className="text-bone-mute">NO</p><p className="num mt-1 text-lg font-semibold text-cool">{usd(pos.no)}</p></div>
+                <div className="bg-ink-2 pl-3"><p className="text-bone-mute">Value now</p><p className="num mt-1 text-lg font-semibold">${value.toFixed(2)}</p></div>
+              </div>
+            )}
+          </Card>
+
+          <CreatorCard m={m} />
+
+          <Liquidity m={m} />
+
+          <Card title="Activity">
+            {activity.length === 0 ? (
+              <p className="text-sm text-bone-mute">Your actions in this market will show up here.</p>
+            ) : (
+              <ul className="divide-y divide-line text-sm">
+                {activity.map((a) => (
+                  <li key={a.id} className="flex justify-between gap-4 py-2.5">
+                    <span>{a.detail}</span>
+                    <span className="num shrink-0 text-xs text-bone-mute">{new Date(a.t * 1000).toLocaleTimeString()}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+
+        <aside className="hidden space-y-4 lg:block">
+          <div className="sticky top-24 space-y-4">
+            {tradable && <TradePanel m={m} />}
+            <SettlePanel m={m} now={now} />
+          </div>
+        </aside>
+      </div>
+
+      <div className={`mt-6 space-y-4 lg:hidden ${tradable ? 'pb-20' : ''}`}>
+        <SettlePanel m={m} now={now} />
+      </div>
+
+      {tradable && (
+        <div className="fixed inset-x-0 bottom-[56px] z-30 border-t border-line bg-ink/95 p-3 backdrop-blur-md lg:hidden">
+          <button className="btn btn-primary w-full" onClick={() => setSheet(true)}>
+            Trade <span className="num">YES {cents(y)}c / NO {cents(1 - y)}c</span>
+          </button>
+        </div>
+      )}
+
+      <AnimatePresence>
+        {sheet && tradable && (
+          <motion.div className="fixed inset-0 z-50 flex items-end lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <button className="absolute inset-0 bg-black/60" aria-label="Close trade sheet" onClick={() => setSheet(false)} />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Trade"
+              className="relative max-h-[92dvh] w-full overflow-y-auto bg-ink"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 400, damping: 36 }}
+            >
+              <div className="flex justify-center pb-1 pt-3"><div className="h-1 w-10 bg-line-strong" /></div>
+              <div className="p-3 pb-6">
+                <TradePanel m={m} />
+                <button className="btn btn-ghost mt-3 w-full" onClick={() => setSheet(false)}>Close</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
