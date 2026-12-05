@@ -16,8 +16,73 @@ export const USDC_MINT = new PublicKey('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJD
 export const INITIALIZER = new PublicKey('3e1oxZRpSktbzKi9o7PnpCyrUJHjruVxSDRcrpctUdqj')
 export const PAUSER = new PublicKey('sStWj9YxERhz2C38KEECSjaeydsLBsgTHX8oiof4uBW')
 
-const RPC = (import.meta.env.VITE_SOLANA_RPC as string | undefined) || clusterApiUrl('devnet')
-export const connection = new Connection(RPC, 'confirmed')
+const PUBLIC_RPC = clusterApiUrl('devnet')
+const RPC = (import.meta.env.VITE_SOLANA_RPC as string | undefined) || PUBLIC_RPC
+const usingCustomRpc = RPC !== PUBLIC_RPC
+// Rate-limit retries are handled by our own timeouts and fallback, so the client's built-in backoff is off.
+export const connection = new Connection(RPC, { commitment: 'confirmed', disableRetryOnRateLimit: true })
+const publicConnection = new Connection(PUBLIC_RPC, { commitment: 'confirmed', disableRetryOnRateLimit: true })
+
+/** Host of the configured endpoint, never the path or key. */
+export const rpcHost = (): string => {
+  try {
+    return new URL(RPC).host
+  } catch {
+    return 'unknown'
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = setTimeout(() => reject(new Error(`${label} did not answer within ${ms / 1000}s`)), ms)
+    p.then(
+      (v) => {
+        clearTimeout(id)
+        resolve(v)
+      },
+      (e: unknown) => {
+        clearTimeout(id)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      },
+    )
+  })
+}
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 260)
+
+export interface RpcCheck {
+  name: string
+  ok: boolean
+  ms: number
+  detail: string
+}
+
+/** Runs the calls the app depends on against the configured endpoint and the public devnet endpoint. */
+export async function diagnoseRpc(): Promise<RpcCheck[]> {
+  const disc = accountDiscriminator('Market')
+  const gpa = (c: Connection) =>
+    c.getProgramAccounts(PROGRAM_ID, { filters: [{ memcmp: { offset: 0, bytes: bs58encode(disc) } }] }).then((a) => `${a.length} markets`)
+  const targets: { label: string; c: Connection }[] = [{ label: usingCustomRpc ? `Your RPC (${rpcHost()})` : 'Public devnet', c: connection }]
+  if (usingCustomRpc) targets.push({ label: 'Public devnet', c: publicConnection })
+  const out: RpcCheck[] = []
+  for (const t of targets) {
+    const calls: [string, () => Promise<string>][] = [
+      ['getVersion', () => t.c.getVersion().then((v) => v['solana-core'])],
+      ['getSlot', () => t.c.getSlot().then(String)],
+      ['getProgramAccounts', () => gpa(t.c)],
+    ]
+    for (const [name, fn] of calls) {
+      const t0 = performance.now()
+      try {
+        const detail = await withTimeout(fn(), 10_000, name)
+        out.push({ name: `${t.label}: ${name}`, ok: true, ms: Math.round(performance.now() - t0), detail })
+      } catch (e) {
+        out.push({ name: `${t.label}: ${name}`, ok: false, ms: Math.round(performance.now() - t0), detail: errText(e) })
+      }
+    }
+  }
+  return out
+}
 
 export const explorerTx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`
 export const explorerAddr = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`
@@ -135,11 +200,20 @@ export const fetchCreatorStats = (w: PublicKey) => fetchDecoded<CreatorStatsAcco
 
 export async function fetchMarkets(): Promise<MarketRow[]> {
   const disc = accountDiscriminator('Market')
-  const accounts = await withRetry(() =>
-    connection.getProgramAccounts(PROGRAM_ID, {
-      filters: [{ memcmp: { offset: 0, bytes: bs58encode(disc) } }],
-    }),
-  )
+  const gpa = (c: Connection) =>
+    c.getProgramAccounts(PROGRAM_ID, { filters: [{ memcmp: { offset: 0, bytes: bs58encode(disc) } }] })
+  let accounts: Awaited<ReturnType<typeof gpa>>
+  try {
+    accounts = await withTimeout(gpa(connection), 5_000, rpcHost())
+  } catch (primaryErr) {
+    // A custom endpoint may reject or stall on getProgramAccounts: retry that one call on public devnet.
+    if (!usingCustomRpc) throw new Error(`Could not load markets: ${errText(primaryErr)}`)
+    try {
+      accounts = await withTimeout(gpa(publicConnection), 6_000, 'Public devnet')
+    } catch (fallbackErr) {
+      throw new Error(`Could not load markets. ${rpcHost()}: ${errText(primaryErr)} | Public devnet: ${errText(fallbackErr)}`)
+    }
+  }
   const rows: MarketRow[] = []
   for (const a of accounts) {
     try {

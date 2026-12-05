@@ -15,7 +15,10 @@ import {
   fetchConfig,
   refVaultPda,
   sendInstructions,
+  diagnoseRpc,
+  rpcHost,
   type ConfigAccount,
+  type RpcCheck,
 } from '@/lib/chain/program'
 import { shortId, usd } from '@/lib/format'
 
@@ -42,6 +45,42 @@ const Link2 = ({ href, children }: { href: string; children: ReactNode }) => (
     {children} <ExternalLink size={12} />
   </a>
 )
+
+function RpcCheckCard() {
+  const [running, setRunning] = useState(false)
+  const [rows, setRows] = useState<RpcCheck[] | null>(null)
+  const run = async () => {
+    setRunning(true)
+    try {
+      setRows(await diagnoseRpc())
+    } finally {
+      setRunning(false)
+    }
+  }
+  return (
+    <Card title="RPC check">
+      <p className="text-sm text-bone-dim">
+        The app reads markets through <span className="num">{rpcHost()}</span>. This runs the requests it depends on and shows the exact result.
+      </p>
+      <button className="btn btn-ghost mt-3" onClick={() => void run()} disabled={running}>
+        {running ? <><Loader2 size={16} className="animate-spin" /> Testing...</> : 'Run RPC check'}
+      </button>
+      {rows && (
+        <ul className="mt-4 divide-y divide-line text-sm">
+          {rows.map((r) => (
+            <li key={r.name} className="py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <span>{r.name}</span>
+                <span className={`num text-xs ${r.ok ? 'text-ok' : 'text-bad'}`}>{r.ok ? 'OK' : 'FAILED'} {r.ms}ms</span>
+              </div>
+              <p className="num mt-1 break-words text-xs text-bone-mute">{r.detail}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
 
 export default function Admin() {
   const w = useWallet()
@@ -145,6 +184,8 @@ export default function Admin() {
           </>
         )}
       </Card>
+
+      <RpcCheckCard />
 
       {config === null && (
         <Card title="3. Initialize config">

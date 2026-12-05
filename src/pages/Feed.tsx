@@ -93,7 +93,13 @@ export default function Feed() {
             {[0, 1, 2].map((i) => <MarketCardSkeleton key={i} />)}
           </div>
         ) : q.isError ? (
-          <ErrorNote>Could not load markets from devnet. The public RPC may be rate limited, so try Refresh in a moment.</ErrorNote>
+          <div className="space-y-3">
+            <ErrorNote>{q.error instanceof Error ? q.error.message : 'Could not load markets from devnet.'}</ErrorNote>
+            <button className="btn btn-ghost" onClick={() => void q.refetch()} disabled={q.isFetching}>
+              {q.isFetching ? 'Retrying...' : 'Retry'}
+            </button>
+            <p className="text-xs text-bone-mute">The Setup page has an RPC check that shows which request fails.</p>
+          </div>
         ) : list.length === 0 ? (
           search ? (
             <Empty title="No markets match" body="Try a different search, or switch the filter above." />

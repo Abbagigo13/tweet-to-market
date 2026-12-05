@@ -9,6 +9,7 @@ export function useMarkets() {
     queryFn: async (): Promise<Market[]> => (await fetchMarkets()).map(toMarket),
     refetchInterval: 12_000,
     staleTime: 5_000,
+    retry: 0,
   })
 }
 
