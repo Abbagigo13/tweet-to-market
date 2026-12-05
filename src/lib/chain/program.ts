@@ -273,10 +273,59 @@ export async function sendInstructions(wallet: WalletSigner, ixs: TransactionIns
   tx.recentBlockhash = blockhash
   const signed = await wallet.signTransaction(tx)
   const sig = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
-  const res = await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, 'confirmed')
-  if (res.value.err) throw new Error(`Transaction failed: ${JSON.stringify(res.value.err)}`)
+  await settleSignature(sig, blockhash, lastValidBlockHeight)
   return sig
 }
+
+/** Thrown when a signature could not be confirmed after every check. Carries the signature so the UI can link to it. */
+export class UnconfirmedTxError extends Error {
+  signature: string
+  constructor(signature: string) {
+    super('The network has not confirmed this transaction yet. Check the explorer link before trying again.')
+    this.signature = signature
+  }
+}
+
+class OnchainFailure extends Error {
+  err: unknown
+  constructor(err: unknown) {
+    super('Transaction failed onchain')
+    this.err = err
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Wait for a signature to confirm. When the confirmation wait itself fails (block height exceeded,
+ * timeout, dropped RPC connection) the transaction may still have landed, so look the signature up
+ * by status, including transaction history, before reporting anything. A real onchain failure is
+ * reported as such, and an error is only raised when the signature is still not found.
+ */
+async function settleSignature(sig: string, blockhash: string, lastValidBlockHeight: number): Promise<void> {
+  try {
+    const res = await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, 'confirmed')
+    if (res.value.err) throw new OnchainFailure(res.value.err)
+    return
+  } catch (e) {
+    if (e instanceof OnchainFailure) throw new Error(`Transaction failed: ${JSON.stringify(e.err)}`)
+    // Confirmation could not be established. Fall through to the status check.
+  }
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const status = await connection
+      .getSignatureStatuses([sig], { searchTransactionHistory: true })
+      .then((r) => r.value[0])
+      .catch(() => null)
+    if (status) {
+      if (status.err) throw new Error(`Transaction failed: ${JSON.stringify(status.err)}`)
+      if (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized') return
+    }
+    await sleep(1_500)
+  }
+  throw new UnconfirmedTxError(sig)
+}
+
+
 
 const ERR_BY_CODE: Record<number, string> = {}
 for (const e of (idl as unknown as { errors?: { code: number; name: string; msg?: string }[] }).errors ?? []) {

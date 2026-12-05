@@ -5,7 +5,7 @@ import { cents, parseInput, pct, timeLeft, usd } from '@/lib/format'
 import { ErrorNote } from '@/components/ui'
 import { useWallet } from '@/lib/chain/wallet'
 import { useConfig, useRefresh } from '@/lib/chain/hooks'
-import { explainError, explorerTx } from '@/lib/chain/program'
+import { UnconfirmedTxError, explainError, explorerTx } from '@/lib/chain/program'
 import * as act from '@/lib/chain/actions'
 import type { Market, Position } from '@/lib/chain/view'
 
@@ -36,6 +36,11 @@ export function useRunner() {
       return true
     } catch (e) {
       setError(explainError(e))
+      if (e instanceof UnconfirmedTxError) {
+        setSig(e.signature)
+        await refresh()
+        void w.refreshBalances()
+      }
       return false
     } finally {
       setBusy(false)
@@ -48,6 +53,11 @@ export function TxResult({ error, note, sig }: { error: string | null; note: str
   return (
     <>
       {error && <div className="mt-3"><ErrorNote>{error}</ErrorNote></div>}
+      {error && sig && (
+        <a href={explorerTx(sig)} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-bone-dim underline underline-offset-2">
+          Check this transaction on the explorer <ExternalLink size={12} />
+        </a>
+      )}
       {note && (
         <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border border-ok/40 bg-ok/10 px-3 py-2.5 text-sm text-ok" role="status">
           <Check size={16} /> {note}

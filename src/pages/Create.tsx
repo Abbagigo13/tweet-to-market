@@ -5,7 +5,7 @@ import { ErrorNote } from '@/components/ui'
 import { useWallet } from '@/lib/chain/wallet'
 import { useConfig, useRefresh } from '@/lib/chain/hooks'
 import { createMarket } from '@/lib/chain/actions'
-import { explainError } from '@/lib/chain/program'
+import { UnconfirmedTxError, explainError, explorerTx } from '@/lib/chain/program'
 import { MIN_SEED } from '@/lib/pool'
 import { parseInput, tweetIdFromUrl, usd } from '@/lib/format'
 
@@ -32,6 +32,7 @@ export default function Create() {
   const [windowDays, setWindowDays] = useState(7)
   const [seed, setSeed] = useState('10')
   const [error, setError] = useState<string | null>(null)
+  const [pendingSig, setPendingSig] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const tweetId = tweetIdFromUrl(url)
@@ -46,6 +47,7 @@ export default function Create() {
   const submit = async () => {
     if (!w.signer || !seedRaw || !tweetId) return
     setError(null)
+    setPendingSig(null)
     setBusy(true)
     try {
       const r = await createMarket(w.signer, {
@@ -61,6 +63,10 @@ export default function Create() {
       nav(`/app/market/${r.market.toBase58()}`)
     } catch (e) {
       setError(explainError(e))
+      if (e instanceof UnconfirmedTxError) {
+        setPendingSig(e.signature)
+        await refresh()
+      }
     } finally {
       setBusy(false)
     }
@@ -170,6 +176,11 @@ export default function Create() {
         </div>
 
         {error && <ErrorNote>{error}</ErrorNote>}
+        {error && pendingSig && (
+          <a href={explorerTx(pendingSig)} target="_blank" rel="noopener noreferrer" className="text-xs text-bone-dim underline underline-offset-2">
+            Check this transaction on the explorer. If it succeeded, your market is already in the Markets list.
+          </a>
+        )}
 
         {w.publicKey ? (
           <button className="btn btn-primary w-full" disabled={!canSubmit} onClick={() => void submit()}>
