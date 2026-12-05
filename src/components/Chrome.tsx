@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { ArrowUpRight, Menu, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { useSandbox } from '@/lib/store'
+import { useWallet } from '@/lib/chain/wallet'
+import { shortId } from '@/lib/format'
 import { usd } from '@/lib/format'
 
 export function Logo({ className = '' }: { className?: string }) {
@@ -113,7 +114,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-line">
         <p className="mx-auto max-w-6xl px-5 py-5 text-xs text-bone-mute">
-          Sandbox build. Trades run locally until the Solana devnet program is connected. Nothing here is financial advice.
+          Solana devnet build with test USDC. Nothing here is financial advice.
         </p>
       </div>
     </footer>
@@ -121,7 +122,7 @@ export function SiteFooter() {
 }
 
 export function AppNav() {
-  const s = useSandbox()
+  const w = useWallet()
   const link = ({ isActive }: { isActive: boolean }) =>
     `flex min-h-[44px] items-center px-3 text-sm transition-colors ${isActive ? 'text-signal' : 'text-bone-dim hover:text-bone'}`
   return (
@@ -133,16 +134,26 @@ export function AppNav() {
             <NavLink to="/app" end className={link}>Markets</NavLink>
             <NavLink to="/app/create" className={link}>Create</NavLink>
             <NavLink to="/docs" className={link}>Docs</NavLink>
+            <NavLink to="/app/admin" className={link}>Setup</NavLink>
           </nav>
         </div>
         <div className="flex items-center gap-2">
           <span className="hidden items-center gap-1.5 border border-line px-2.5 py-1 sm:flex">
             <span className="h-1.5 w-1.5 animate-pulseDot rounded-full bg-signal" />
-            <span className="label !text-bone-dim">Sandbox</span>
+            <span className="label !text-bone-dim">Devnet</span>
           </span>
-          <span className="num border border-line-strong bg-ink-3 px-3 py-2 text-sm" title="Sandbox USDC balance">
-            {usd(s.balance)} <span className="text-bone-mute">USDC</span>
-          </span>
+          <Link
+            to="/app/admin"
+            className="num hidden min-h-[40px] items-center border border-line-strong px-3 text-sm hover:border-signal sm:flex"
+            title="Wallet"
+          >
+            {w.publicKey ? shortId(w.publicKey.toBase58()) : 'Connect wallet'}
+          </Link>
+          {w.publicKey && (
+            <span className="num border border-line-strong bg-ink-3 px-3 py-2 text-sm" title="Devnet USDC balance">
+              {w.usdc === null ? '...' : usd(w.usdc)} <span className="text-bone-mute">USDC</span>
+            </span>
+          )}
         </div>
       </div>
     </header>

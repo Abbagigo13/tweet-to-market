@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, Search } from 'lucide-react'
-import { Empty, MarketCard } from '@/components/ui'
-import { resetSandbox, topUp, useNow, useSandbox, type Market } from '@/lib/store'
+import { Plus, RefreshCw, Search } from 'lucide-react'
+import { Empty, ErrorNote, MarketCard, MarketCardSkeleton } from '@/components/ui'
+import { useMarkets } from '@/lib/chain/hooks'
+import { useWallet } from '@/lib/chain/wallet'
+import { useNow } from '@/lib/clock'
 import { usd } from '@/lib/format'
+import type { Market } from '@/lib/chain/view'
 
 type Tab = 'live' | 'soon' | 'settled' | 'mine'
 
@@ -15,37 +18,45 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 export default function Feed() {
-  const s = useSandbox()
+  const q = useMarkets()
+  const w = useWallet()
   const now = useNow(1000)
   const [tab, setTab] = useState<Tab>('live')
-  const [q, setQ] = useState('')
+  const [search, setSearch] = useState('')
+  const me = w.publicKey?.toBase58()
 
   const list = useMemo(() => {
-    const match = (m: Market) => m.question.toLowerCase().includes(q.trim().toLowerCase())
+    const all = q.data ?? []
+    const match = (m: Market) => m.question.toLowerCase().includes(search.trim().toLowerCase())
     const open = (m: Market) => m.status === 'open'
-    let out = s.markets.filter(match)
+    let out = all.filter(match)
     if (tab === 'live') out = out.filter(open)
-    if (tab === 'soon') out = out.filter((m) => open(m) && m.closeTs - now < 86_400 * 3).sort((a, b) => a.closeTs - b.closeTs)
+    if (tab === 'soon') out = out.filter((m) => open(m) && m.closeTs > now && m.closeTs - now < 86_400 * 3).sort((a, b) => a.closeTs - b.closeTs)
     if (tab === 'settled') out = out.filter((m) => !open(m))
-    if (tab === 'mine') out = out.filter((m) => m.mine)
+    if (tab === 'mine') out = out.filter((m) => m.creator === me)
     return out
-  }, [s.markets, tab, q, now])
+  }, [q.data, tab, search, now, me])
 
-  const totalVolume = s.markets.reduce((a, m) => a + m.volume, 0n)
+  const totalBacking = (q.data ?? []).reduce((a, m) => a + m.pool.sets, 0n)
 
   return (
     <div>
       <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="label">Markets</p>
+          <p className="label">Markets on Solana devnet</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight md:text-4xl">What will happen next?</h1>
           <p className="num mt-2 text-sm text-bone-mute">
-            {s.markets.length} markets, ${usd(totalVolume)} sandbox volume
+            {q.isLoading ? 'Loading markets...' : `${q.data?.length ?? 0} markets, $${usd(totalBacking)} test USDC in pools`}
           </p>
         </div>
-        <Link to="/app/create" className="btn btn-primary hidden sm:inline-flex">
-          <Plus size={16} /> Create market
-        </Link>
+        <div className="flex gap-2">
+          <button className="btn btn-ghost" onClick={() => void q.refetch()} aria-label="Refresh markets" disabled={q.isFetching}>
+            <RefreshCw size={16} className={q.isFetching ? 'animate-spin' : ''} />
+          </button>
+          <Link to="/app/create" className="btn btn-primary hidden sm:inline-flex">
+            <Plus size={16} /> Create market
+          </Link>
+        </div>
       </div>
 
       <div className="mt-8 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -68,8 +79,8 @@ export default function Feed() {
           <span className="sr-only">Search markets</span>
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-bone-mute" />
           <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
             placeholder="Search questions"
             className="hairline min-h-[44px] w-full bg-ink-2 pl-9 pr-3 text-sm outline-none placeholder:text-bone-mute focus:border-signal"
           />
@@ -77,9 +88,17 @@ export default function Feed() {
       </div>
 
       <div className="mt-6">
-        {list.length === 0 ? (
-          q ? (
+        {q.isLoading ? (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((i) => <MarketCardSkeleton key={i} />)}
+          </div>
+        ) : q.isError ? (
+          <ErrorNote>Could not load markets from devnet. The public RPC may be rate limited, so try Refresh in a moment.</ErrorNote>
+        ) : list.length === 0 ? (
+          search ? (
             <Empty title="No markets match" body="Try a different search, or switch the filter above." />
+          ) : tab === 'mine' && !w.publicKey ? (
+            <Empty title="Connect a wallet" body="Connect your wallet to see the markets you created." action={<button className="btn btn-primary" onClick={() => void w.connect()}>Connect wallet</button>} />
           ) : tab === 'mine' ? (
             <Empty
               title="You have not created a market yet"
@@ -87,7 +106,11 @@ export default function Feed() {
               action={<Link to="/app/create" className="btn btn-primary">Create your first market</Link>}
             />
           ) : (
-            <Empty title="Nothing here yet" body="No markets in this view right now." />
+            <Empty
+              title="No markets here yet"
+              body="Be the first to open one under a tweet."
+              action={<Link to="/app/create" className="btn btn-primary">Create a market</Link>}
+            />
           )
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -96,24 +119,6 @@ export default function Feed() {
             ))}
           </div>
         )}
-      </div>
-
-      <div className="hairline mt-12 flex flex-col gap-3 bg-ink-2 p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-display font-semibold">Sandbox tools</p>
-          <p className="mt-1 text-sm text-bone-mute">Test balances live in this browser only.</p>
-        </div>
-        <div className="flex gap-2">
-          <button className="btn btn-ghost" onClick={topUp}>Add 100 test USDC</button>
-          <button
-            className="btn btn-ghost"
-            onClick={() => {
-              if (window.confirm('Reset all sandbox markets, positions and balance?')) resetSandbox()
-            }}
-          >
-            Reset
-          </button>
-        </div>
       </div>
 
       <Link to="/app/create" className="btn btn-primary fixed bottom-[68px] right-4 z-20 shadow-glow sm:hidden" aria-label="Create market">

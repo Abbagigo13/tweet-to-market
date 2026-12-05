@@ -4,7 +4,12 @@ import { animate } from 'framer-motion'
 import { Clock, Inbox, AlertTriangle } from 'lucide-react'
 import { priceYes } from '@/lib/pool'
 import { cents, timeLeft, usd } from '@/lib/format'
-import type { HistoryPoint, Market } from '@/lib/store'
+import type { Market } from '@/lib/chain/view'
+
+export interface HistoryPoint {
+  t: number
+  p: number
+}
 
 export function Ticker({ value, format, className = '' }: { value: number; format: (n: number) => string; className?: string }) {
   const [shown, setShown] = useState(value)
@@ -89,7 +94,6 @@ export function MarketCard({ m, now }: { m: Market; now: number }) {
     >
       <div className="flex items-center justify-between gap-2">
         <StatusBadge m={m} now={now} />
-        {m.sample && <span className="label">Sample</span>}
       </div>
       <h3 className="mt-4 line-clamp-2 min-h-[3rem] font-display text-[17px] font-semibold leading-snug">{m.question}</h3>
       <OddsBar yes={y} className="mt-5" />
@@ -104,7 +108,7 @@ export function MarketCard({ m, now }: { m: Market; now: number }) {
         </div>
       </div>
       <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-bone-mute">
-        <span className="num">Vol ${usd(m.volume)}</span>
+        <span className="num">Pool ${usd(m.pool.sets)}</span>
         <span className="flex items-center gap-1.5">
           <Clock size={12} /> <span className="num">{m.status === 'open' ? timeLeft(m.closeTs, now) : 'Settled'}</span>
         </span>
@@ -116,6 +120,9 @@ export function MarketCard({ m, now }: { m: Market; now: number }) {
 export function OddsChart({ data, height = 180 }: { data: HistoryPoint[]; height?: number }) {
   const w = 600
   const pad = 6
+  if (data.length === 0) {
+    return <div className="flex items-center justify-center border border-dashed border-line text-xs text-bone-mute" style={{ height }}>No trades yet</div>
+  }
   const pts = data.length === 1 ? [data[0], { ...data[0], t: data[0].t + 1 }] : data
   const t0 = pts[0].t
   const t1 = pts[pts.length - 1].t

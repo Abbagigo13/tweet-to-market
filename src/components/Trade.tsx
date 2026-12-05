@@ -1,24 +1,66 @@
 import { useState, type ReactNode } from 'react'
-import { Check, Loader2 } from 'lucide-react'
+import { Check, ExternalLink, Loader2 } from 'lucide-react'
 import { claimable, priceOf, quoteBuy, quoteSellShares, type Side } from '@/lib/pool'
 import { cents, parseInput, pct, timeLeft, usd } from '@/lib/format'
-import {
-  buy,
-  claim,
-  claimBond,
-  claimCreatorFees,
-  getPosition,
-  redeemSets,
-  resolve,
-  sell,
-  useSandbox,
-  voidExpired,
-  type Market,
-  type Result,
-} from '@/lib/store'
 import { ErrorNote } from '@/components/ui'
+import { useWallet } from '@/lib/chain/wallet'
+import { useRefresh } from '@/lib/chain/hooks'
+import { explainError, explorerTx } from '@/lib/chain/program'
+import * as act from '@/lib/chain/actions'
+import type { Market, Position } from '@/lib/chain/view'
 
 const SLIPPAGE_NUM = 99n // 1% floor
+
+export function useRunner() {
+  const refresh = useRefresh()
+  const w = useWallet()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [sig, setSig] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+
+  const reset = () => {
+    setError(null)
+    setSig(null)
+    setNote(null)
+  }
+  const run = async (fn: () => Promise<string>, message: string): Promise<boolean> => {
+    reset()
+    setBusy(true)
+    try {
+      const s = await fn()
+      setSig(s)
+      setNote(message)
+      await refresh()
+      void w.refreshBalances()
+      return true
+    } catch (e) {
+      setError(explainError(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, error, sig, note, run, reset }
+}
+
+export function TxResult({ error, note, sig }: { error: string | null; note: string | null; sig: string | null }) {
+  return (
+    <>
+      {error && <div className="mt-3"><ErrorNote>{error}</ErrorNote></div>}
+      {note && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border border-ok/40 bg-ok/10 px-3 py-2.5 text-sm text-ok" role="status">
+          <Check size={16} /> {note}
+          {sig && (
+            <a href={explorerTx(sig)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
+              View <ExternalLink size={12} />
+            </a>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
 
 function Row({ k, v, strong }: { k: string; v: ReactNode; strong?: boolean }) {
   return (
@@ -29,63 +71,63 @@ function Row({ k, v, strong }: { k: string; v: ReactNode; strong?: boolean }) {
   )
 }
 
-export function TradePanel({ m }: { m: Market }) {
-  const s = useSandbox()
-  const pos = getPosition(s, m.id)
+function WalletGate({ children }: { children: ReactNode }) {
+  const w = useWallet()
+  if (w.publicKey) return <>{children}</>
+  return (
+    <button className="btn btn-primary w-full" onClick={() => void w.connect()} disabled={w.connecting}>
+      {w.connecting ? 'Connecting...' : 'Connect wallet to trade'}
+    </button>
+  )
+}
+
+export function TradePanel({ m, pos }: { m: Market; pos: Position }) {
+  const w = useWallet()
+  const r = useRunner()
   const [mode, setMode] = useState<'buy' | 'sell'>('buy')
   const [side, setSide] = useState<Side>('yes')
   const [amount, setAmount] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<string | null>(null)
 
   const raw = parseInput(amount)
   const held = pos[side]
+  const balance = w.usdc ?? 0n
   const buyQ = mode === 'buy' && raw ? quoteBuy(m.pool, m.fees, side, raw) : null
   const sellQ = mode === 'sell' && raw ? quoteSellShares(m.pool, m.fees, side, raw) : null
 
-  const reset = () => {
-    setError(null)
-    setDone(null)
-  }
-
   let blocked: string | null = null
   if (!raw) blocked = mode === 'buy' ? 'Enter an amount' : 'Enter shares to sell'
-  else if (mode === 'buy' && raw > s.balance) blocked = 'Not enough USDC'
+  else if (mode === 'buy' && raw > balance) blocked = 'Not enough USDC'
   else if (mode === 'buy' && !buyQ) blocked = 'Amount too small'
   else if (mode === 'sell' && raw > held) blocked = `You only hold ${usd(held)} ${side.toUpperCase()}`
   else if (mode === 'sell' && !sellQ) blocked = 'Pool cannot fill that size'
 
-  const submit = () => {
-    reset()
-    if (!raw) return
-    let r: Result
+  const submit = async () => {
+    if (!w.signer || !raw) return
+    const sideNum = side === 'yes' ? 0 : 1
+    let ok = false
     if (mode === 'buy' && buyQ) {
-      r = buy(m.id, side, raw, (buyQ.sharesOut * SLIPPAGE_NUM) / 100n)
-      if (r.ok) setDone(`Bought ${usd(buyQ.sharesOut)} ${side.toUpperCase()} shares`)
+      ok = await r.run(() => act.buy(w.signer!, m, sideNum, raw, (buyQ.sharesOut * SLIPPAGE_NUM) / 100n), `Bought ${usd(buyQ.sharesOut)} ${side.toUpperCase()} shares`)
     } else if (mode === 'sell' && sellQ) {
-      r = sell(m.id, side, sellQ.usdcOut, raw)
-      if (r.ok) setDone(`Sold for ${usd(sellQ.usdcOut)} USDC`)
-    } else return
-    if (r.ok) setAmount('')
-    else setError(r.error)
+      ok = await r.run(() => act.sell(w.signer!, m, sideNum, sellQ.usdcOut, raw), `Sold for ${usd(sellQ.usdcOut)} USDC`)
+    }
+    if (ok) setAmount('')
   }
 
   const sideBtn = (v: Side) => {
     const on = side === v
-    const p = priceOf(m.pool, v)
     const tone = v === 'yes' ? 'border-signal bg-signal/10 text-signal' : 'border-cool bg-cool/10 text-cool'
     return (
       <button
         key={v}
         onClick={() => {
           setSide(v)
-          reset()
+          r.reset()
         }}
         aria-pressed={on}
         className={`min-h-[64px] flex-1 border px-4 py-3 text-left transition-all active:scale-[0.99] ${on ? tone : 'border-line text-bone-dim hover:border-line-strong'}`}
       >
         <span className="label !text-current">{v}</span>
-        <span className="num mt-1 block text-2xl font-semibold">{cents(p)}c</span>
+        <span className="num mt-1 block text-2xl font-semibold">{cents(priceOf(m.pool, v))}c</span>
       </button>
     )
   }
@@ -101,7 +143,7 @@ export function TradePanel({ m }: { m: Market }) {
             onClick={() => {
               setMode(t)
               setAmount('')
-              reset()
+              r.reset()
             }}
             className={`min-h-[48px] flex-1 text-sm font-semibold capitalize transition-colors ${mode === t ? 'bg-ink-3 text-bone' : 'text-bone-mute hover:text-bone'}`}
           >
@@ -123,7 +165,7 @@ export function TradePanel({ m }: { m: Market }) {
               const v = e.target.value.replace(/[^0-9.]/g, '')
               if (/^\d*\.?\d{0,6}$/.test(v)) {
                 setAmount(v)
-                reset()
+                r.reset()
               }
             }}
             className="num mt-2 w-full bg-transparent text-4xl font-semibold outline-none placeholder:text-bone-mute/50"
@@ -146,7 +188,7 @@ export function TradePanel({ m }: { m: Market }) {
                   </button>
                 ))}
             <span className="num ml-auto text-xs text-bone-mute">
-              {mode === 'buy' ? `Balance ${usd(s.balance)}` : `Holding ${usd(held)}`}
+              {mode === 'buy' ? (w.usdc === null ? 'Balance ...' : `Balance ${usd(balance)}`) : `Holding ${usd(held)}`}
             </span>
           </div>
         </div>
@@ -174,61 +216,49 @@ export function TradePanel({ m }: { m: Market }) {
           </div>
         )}
 
-        {error && <ErrorNote>{error}</ErrorNote>}
-        {done && (
-          <div className="flex items-center gap-2 border border-ok/40 bg-ok/10 px-3 py-2.5 text-sm text-ok" role="status">
-            <Check size={16} /> {done}
-          </div>
-        )}
-
-        <button
-          onClick={submit}
-          disabled={!!blocked}
-          className={`btn w-full ${side === 'yes' ? 'btn-primary' : 'btn-cool'}`}
-        >
-          {blocked ?? `${mode === 'buy' ? 'Buy' : 'Sell'} ${side.toUpperCase()}`}
-        </button>
-        <p className="text-center text-xs text-bone-mute">Sandbox wallet with test USDC. Price now {pct(priceOf(m.pool, side))}.</p>
+        <WalletGate>
+          <button onClick={() => void submit()} disabled={!!blocked || r.busy} className={`btn w-full ${side === 'yes' ? 'btn-primary' : 'btn-cool'}`}>
+            {r.busy ? <><Loader2 size={16} className="animate-spin" /> Confirm in wallet...</> : (blocked ?? `${mode === 'buy' ? 'Buy' : 'Sell'} ${side.toUpperCase()}`)}
+          </button>
+        </WalletGate>
+        <TxResult error={r.error} note={r.note} sig={r.sig} />
+        <p className="text-center text-xs text-bone-mute">Solana devnet, test USDC. Price now {pct(priceOf(m.pool, side))}.</p>
       </div>
     </div>
   )
 }
 
-export function SettlePanel({ m, now }: { m: Market; now: number }) {
-  const s = useSandbox()
-  const pos = getPosition(s, m.id)
-  const [error, setError] = useState<string | null>(null)
-  const [note, setNote] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+/** What a wallet receives on claim, including any liquidity shares that are withdrawn first. */
+export function claimEstimate(m: Market, pos: Position): bigint {
+  const lpYes = m.pool.lp > 0n ? (pos.lp * m.pool.yes) / m.pool.lp : 0n
+  const lpNo = m.pool.lp > 0n ? (pos.lp * m.pool.no) / m.pool.lp : 0n
+  return claimable(m.outcome, pos.yes + lpYes, pos.no + lpNo)
+}
 
-  const run = (fn: () => Result<{ amount?: bigint }>, msg: (a?: bigint) => string) => {
-    setError(null)
-    setNote(null)
-    setBusy(true)
-    const r = fn()
-    setBusy(false)
-    if (r.ok) setNote(msg('amount' in r ? r.amount : undefined))
-    else setError(r.error)
-  }
+export function SettlePanel({ m, pos, now }: { m: Market; pos: Position; now: number }) {
+  const w = useWallet()
+  const r = useRunner()
+  const signer = w.signer
+  const mine = !!w.publicKey && w.publicKey.toBase58() === m.creator
 
   const closed = now >= m.closeTs
   const pastDeadline = now > m.resolveDeadline
-  const payout = claimable(m.outcome, pos.yes, pos.no)
+  const payout = claimEstimate(m, pos)
   const sets = pos.yes < pos.no ? pos.yes : pos.no
 
   let body: ReactNode
   if (m.status === 'open' && !closed) {
     body = <p className="text-sm text-bone-dim">Trading closes in <span className="num text-bone">{timeLeft(m.closeTs, now)}</span>.</p>
-  } else if (m.status === 'open' && m.mine && !pastDeadline) {
+  } else if (m.status === 'open' && mine && !pastDeadline) {
     body = (
       <>
         <p className="text-sm text-bone-dim">
           Trading has closed. Call the outcome using your written rule. You have <span className="num text-bone">{timeLeft(m.resolveDeadline, now)}</span> left.
         </p>
         <div className="mt-4 grid grid-cols-3 gap-2">
-          <button disabled={busy} className="btn btn-primary" onClick={() => run(() => resolve(m.id, 'yes'), () => 'Resolved YES')}>YES</button>
-          <button disabled={busy} className="btn btn-cool" onClick={() => run(() => resolve(m.id, 'no'), () => 'Resolved NO')}>NO</button>
-          <button disabled={busy} className="btn btn-ghost" onClick={() => run(() => resolve(m.id, 'invalid'), () => 'Resolved invalid')}>Invalid</button>
+          <button disabled={r.busy || !signer} className="btn btn-primary" onClick={() => void r.run(() => act.resolveMarket(signer!, m, 1), 'Resolved YES')}>YES</button>
+          <button disabled={r.busy || !signer} className="btn btn-cool" onClick={() => void r.run(() => act.resolveMarket(signer!, m, 2), 'Resolved NO')}>NO</button>
+          <button disabled={r.busy || !signer} className="btn btn-ghost" onClick={() => void r.run(() => act.resolveMarket(signer!, m, 3), 'Resolved invalid, bond sent to the pool')}>Invalid</button>
         </div>
         <p className="mt-3 text-xs text-bone-mute">Resolution is final and cannot be changed.</p>
       </>
@@ -242,26 +272,26 @@ export function SettlePanel({ m, now }: { m: Market; now: number }) {
   } else if (m.status === 'open') {
     body = (
       <>
-        <p className="text-sm text-bone-dim">The creator did not resolve in time. Voiding pays 0.50 USDC for every share, YES or NO.</p>
-        <button disabled={busy} className="btn btn-primary mt-4 w-full" onClick={() => run(() => voidExpired(m.id), () => 'Market voided')}>Void market</button>
+        <p className="text-sm text-bone-dim">The creator did not resolve in time. Voiding pays 0.50 USDC for every share, YES or NO, and the bond goes to the pool.</p>
+        <WalletGate>
+          <button disabled={r.busy} className="btn btn-primary mt-4 w-full" onClick={() => void r.run(() => act.voidExpired(signer!, m), 'Market voided')}>Void market</button>
+        </WalletGate>
       </>
     )
   } else {
     body = (
       <>
-        <p className="font-display text-xl font-semibold">
-          {m.status === 'voided' ? 'Voided' : `Resolved ${m.outcome.toUpperCase()}`}
-        </p>
-        <p className="mt-1 text-sm text-bone-dim">
-          {m.status === 'voided' ? 'Each share pays 0.50 USDC.' : 'Each winning share pays 1.00 USDC.'}
-        </p>
-        <button
-          disabled={busy || payout <= 0n}
-          className="btn btn-primary mt-4 w-full"
-          onClick={() => run(() => claim(m.id), (a) => `Claimed ${usd(a ?? 0n)} USDC`)}
-        >
-          {payout > 0n ? `Claim ${usd(payout)} USDC` : 'Nothing to claim'}
-        </button>
+        <p className="font-display text-xl font-semibold">{m.status === 'voided' ? 'Voided' : `Resolved ${m.outcome.toUpperCase()}`}</p>
+        <p className="mt-1 text-sm text-bone-dim">{m.status === 'voided' ? 'Each share pays 0.50 USDC.' : 'Each winning share pays 1.00 USDC.'}</p>
+        <WalletGate>
+          <button
+            disabled={r.busy || payout <= 0n}
+            className="btn btn-primary mt-4 w-full"
+            onClick={() => void r.run(() => act.claim(signer!, m, pos), `Claimed about ${usd(payout)} USDC`)}
+          >
+            {payout > 0n ? `Claim ${usd(payout)} USDC` : 'Nothing to claim'}
+          </button>
+        </WalletGate>
       </>
     )
   }
@@ -270,31 +300,23 @@ export function SettlePanel({ m, now }: { m: Market; now: number }) {
     <div className="hairline bg-ink-2 p-5">
       <p className="label mb-3">{m.status === 'open' ? (closed ? 'Settlement' : 'Status') : 'Result'}</p>
       {body}
-      {m.mine && m.creatorFees > 0n && (
-        <button
-          className="btn btn-ghost mt-3 w-full"
-          onClick={() => run(() => claimCreatorFees(m.id), (a) => `Claimed ${usd(a ?? 0n)} USDC in fees`)}
-        >
+      {mine && m.creatorFees > 0n && (
+        <button className="btn btn-ghost mt-3 w-full" disabled={r.busy} onClick={() => void r.run(() => act.claimCreatorFees(signer!, m), 'Creator fees claimed')}>
           Claim {usd(m.creatorFees, 4)} USDC creator fees
         </button>
       )}
-      {m.mine && m.bondState === 'claimable' && (
-        <button className="btn btn-ghost mt-3 w-full" onClick={() => run(() => claimBond(m.id), (a) => `Bond of ${usd(a ?? 0n)} USDC returned`)}>
+      {mine && m.bondState === 'claimable' && (
+        <button className="btn btn-ghost mt-3 w-full" disabled={r.busy} onClick={() => void r.run(() => act.claimBond(signer!, m), 'Bond returned')}>
           Claim {usd(m.bond)} USDC bond
         </button>
       )}
       {sets > 0n && (
-        <button className="btn btn-ghost mt-3 w-full" onClick={() => run(() => redeemSets(m.id), (a) => `Redeemed ${usd(a ?? 0n)} USDC`)}>
+        <button className="btn btn-ghost mt-3 w-full" disabled={r.busy} onClick={() => void r.run(() => act.redeemSets(signer!, m, sets), `Redeemed ${usd(sets)} USDC`)}>
           Redeem {usd(sets)} complete sets
         </button>
       )}
-      {busy && <Loader2 size={16} className="mt-3 animate-spin text-bone-mute" />}
-      {error && <div className="mt-3"><ErrorNote>{error}</ErrorNote></div>}
-      {note && (
-        <div className="mt-3 flex items-center gap-2 border border-ok/40 bg-ok/10 px-3 py-2.5 text-sm text-ok" role="status">
-          <Check size={16} /> {note}
-        </div>
-      )}
+      {r.busy && <Loader2 size={16} className="mt-3 animate-spin text-bone-mute" />}
+      <TxResult error={r.error} note={r.note} sig={r.sig} />
     </div>
   )
 }

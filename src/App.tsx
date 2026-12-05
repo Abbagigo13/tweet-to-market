@@ -6,6 +6,8 @@ import Docs from '@/pages/Docs'
 import Feed from '@/pages/Feed'
 import Create from '@/pages/Create'
 import MarketPage from '@/pages/MarketPage'
+import Admin from '@/pages/Admin'
+import { WalletProvider } from '@/lib/chain/wallet'
 
 function ScrollManager() {
   const { pathname, hash } = useLocation()
@@ -47,6 +49,7 @@ function AppLayout() {
 export default function App() {
   return (
     <BrowserRouter>
+      <WalletProvider>
       <ScrollManager />
       <Routes>
         <Route element={<SiteLayout />}>
@@ -56,6 +59,7 @@ export default function App() {
         <Route path="/app" element={<AppLayout />}>
           <Route index element={<Feed />} />
           <Route path="create" element={<Create />} />
+          <Route path="admin" element={<Admin />} />
           <Route path="market/:id" element={<MarketPage />} />
         </Route>
         <Route path="*" element={<SiteLayout />}>
@@ -71,6 +75,7 @@ export default function App() {
           />
         </Route>
       </Routes>
+      </WalletProvider>
     </BrowserRouter>
   )
 }

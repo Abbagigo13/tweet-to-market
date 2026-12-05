@@ -89,15 +89,16 @@ export default function Docs() {
             TweetMarket turns a tweet into a binary YES/NO market funded in USDC. Traders buy shares from a pool. Each winning share pays 1 USDC when the market resolves.
           </p>
           <p>
-            <strong>Status.</strong> The web app in this project runs a local sandbox that uses the same pool math as the program spec, with test balances stored in your browser. The Solana program is being built on devnet and the app will switch to it through one adapter.
+            <strong>Status.</strong> The program is deployed on Solana devnet and this app talks to it directly with your wallet, using test USDC. Price markets and referrals arrive in the next program upgrade. The program id is shown on the Setup page.
           </p>
         </Block>
 
         <Block id="getting-started" title="Getting started">
-          <p><strong>Try the sandbox</strong></p>
+          <p><strong>Try it on devnet</strong></p>
           <ol className="list-decimal space-y-2 pl-5">
-            <li>Open <a className="text-signal hover:underline" href="/app">Markets</a> and pick a sample market.</li>
-            <li>Buy YES or NO with sandbox USDC. The trade panel previews shares, fees and price impact first.</li>
+            <li>Switch your wallet to devnet, connect it, and get devnet SOL and USDC from the links on the <a className="text-signal hover:underline" href="/app/admin">Setup</a> page.</li>
+            <li>Open <a className="text-signal hover:underline" href="/app">Markets</a> and pick a market.</li>
+            <li>Buy YES or NO with devnet USDC. The trade panel previews shares, fees and price impact first.</li>
             <li>Open <a className="text-signal hover:underline" href="/app/create">Create</a>, paste a tweet link, write the question and rule, seed it, and pick a short close time to watch the full lifecycle.</li>
             <li>After the close time, resolve your market from its page, then claim.</li>
           </ol>

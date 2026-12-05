@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ArrowRight, AtSign, BadgeCheck, Database, Gauge, Link2, Lock, Scale, Share2, Smartphone, Wallet } from 'lucide-react'
 import TreeArt from '@/components/TreeArt'
-import { MarketCard } from '@/components/ui'
-import { useNow, useSandbox } from '@/lib/store'
+import { MarketCard, MarketCardSkeleton } from '@/components/ui'
+import { useNow } from '@/lib/clock'
+import { useMarkets } from '@/lib/chain/hooks'
 
 function Reveal({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
   return (
@@ -62,16 +63,16 @@ const FEATURES: { i: typeof Link2; t: string; d: string; soon?: boolean }[] = [
 const FAQ = [
   { q: 'Who decides the outcome?', a: 'Price questions settle from a verified Pyth price, with no creator involved. Everything else is called by the market creator, once, after close, using a rule written before anyone trades. The creator locks a bond. If they never resolve, anyone can void the market, each share pays 0.50 USDC and the bond goes to the pool.' },
   { q: 'Why would I trust a creator?', a: 'You do not have to for price questions. For the rest, each market shows the creator record (created, resolved, invalid, left unresolved), whether they trade their own market, the written rule and a countdown. A bond limits sloppiness, not a confident lie, so size your bet to the creator.' },
-  { q: 'Is this live on mainnet?', a: 'No. This build runs a local sandbox with test balances. The Solana program is being built on devnet and will be connected next.' },
+  { q: 'Is this live on mainnet?', a: 'No. It runs on Solana devnet with test USDC. Mainnet comes only after an independent review.' },
   { q: 'What are the fees?', a: 'Defaults are 0.5% to the creator, 1.0% to liquidity providers and 0.5% to the protocol on each trade, fixed when the market opens. Each is capped at 2%. There is no fee on claims.' },
   { q: 'Can the team take my funds?', a: 'No path in the program lets an admin or pauser move USDC or change an outcome. The program is locked after launch.' },
   { q: 'Why Solana?', a: 'Sub-cent fees and fast confirmation make small bets under a tweet practical, and Blinks let the trade happen inside the feed.' },
 ]
 
 export default function Landing() {
-  const s = useSandbox()
+  const q = useMarkets()
   const now = useNow(1000)
-  const featured = s.markets.filter((m) => m.status === 'open').slice(0, 3)
+  const featured = (q.data ?? []).filter((m) => m.status === 'open').slice(0, 3)
 
   return (
     <main>
@@ -90,10 +91,10 @@ export default function Landing() {
                 People already argue about what will happen in the replies. TweetMarket lets them put USDC behind it, right under the post.
               </p>
               <div className="mt-9 flex flex-wrap gap-3">
-                <Link to="/app" className="btn btn-primary">Try the sandbox <ArrowRight size={16} /></Link>
+                <Link to="/app" className="btn btn-primary">Open the app <ArrowRight size={16} /></Link>
                 <Link to="/docs" className="btn btn-ghost">Read the docs</Link>
               </div>
-              <p className="mt-5 text-xs text-bone-mute">Sandbox build with test balances. Devnet program in progress.</p>
+              <p className="mt-5 text-xs text-bone-mute">Live on Solana devnet with test USDC. Nothing here is real money.</p>
             </Reveal>
           </div>
           <div className="mx-auto w-full max-w-md lg:max-w-none">
@@ -116,15 +117,17 @@ export default function Landing() {
         <div className="mx-auto max-w-6xl px-5 py-16">
           <div className="mb-8 flex items-end justify-between">
             <div>
-              <p className="label">Live in the sandbox</p>
+              <p className="label">Live on devnet</p>
               <h2 className="mt-2 text-2xl font-bold md:text-3xl">Open markets you can trade now</h2>
             </div>
             <Link to="/app" className="hidden text-sm text-bone-dim hover:text-signal sm:block">All markets</Link>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
-            {featured.map((m) => (
-              <MarketCard key={m.id} m={m} now={now} />
-            ))}
+            {q.isLoading
+              ? [0, 1, 2].map((i) => <MarketCardSkeleton key={i} />)
+              : featured.length === 0
+                ? <p className="text-sm text-bone-mute md:col-span-3">No open markets yet. <Link to="/app/create" className="text-signal hover:underline">Create the first one.</Link></p>
+                : featured.map((m) => <MarketCard key={m.id} m={m} now={now} />)}
           </div>
         </div>
       </section>

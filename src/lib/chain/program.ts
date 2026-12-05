@@ -1,0 +1,320 @@
+import {
+  Connection,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  TransactionInstruction,
+  clusterApiUrl,
+} from '@solana/web3.js'
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction } from '@solana/spl-token'
+import { accountDiscriminator, decodeAccount, decodeEvent, encodeInstruction, idl, instructionDef } from './codec'
+
+export const PROGRAM_ID = new PublicKey(idl.address)
+/** Circle's devnet USDC (https://developers.circle.com/stablecoins/usdc-contract-addresses). */
+export const USDC_MINT = new PublicKey('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU')
+/** The only wallet the program lets call initialize_config (hard-coded in the program). */
+export const INITIALIZER = new PublicKey('3e1oxZRpSktbzKi9o7PnpCyrUJHjruVxSDRcrpctUdqj')
+export const PAUSER = new PublicKey('sStWj9YxERhz2C38KEECSjaeydsLBsgTHX8oiof4uBW')
+
+const RPC = (import.meta.env.VITE_SOLANA_RPC as string | undefined) || clusterApiUrl('devnet')
+export const connection = new Connection(RPC, 'confirmed')
+
+export const explorerTx = (sig: string) => `https://explorer.solana.com/tx/${sig}?cluster=devnet`
+export const explorerAddr = (a: string) => `https://explorer.solana.com/address/${a}?cluster=devnet`
+
+// ---------- PDAs ----------
+
+const enc = new TextEncoder()
+const u64le = (n: bigint) => {
+  const b = new Uint8Array(8)
+  new DataView(b.buffer).setBigUint64(0, n, true)
+  return b
+}
+const pda = (seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, PROGRAM_ID)[0]
+
+export const configPda = () => pda([enc.encode('config')])
+export const refVaultPda = () => pda([enc.encode('ref_vault')])
+export const creatorStatsPda = (w: PublicKey) => pda([enc.encode('creator'), w.toBytes()])
+export const marketPda = (creator: PublicKey, nonce: bigint) => pda([enc.encode('market'), creator.toBytes(), u64le(nonce)])
+export const vaultPda = (market: PublicKey) => pda([enc.encode('vault'), market.toBytes()])
+export const positionPda = (market: PublicKey, owner: PublicKey) => pda([enc.encode('position'), market.toBytes(), owner.toBytes()])
+export const usdcAta = (owner: PublicKey) => getAssociatedTokenAddressSync(USDC_MINT, owner)
+
+// ---------- Instruction builder (account order and flags come from the IDL) ----------
+
+export function buildIx(name: string, accounts: Record<string, PublicKey>, args: Record<string, unknown> = {}): TransactionInstruction {
+  const def = instructionDef(name)
+  const fixed: Record<string, PublicKey> = {
+    token_program: TOKEN_PROGRAM_ID,
+    system_program: SystemProgram.programId,
+  }
+  const keys = def.accounts.map((a) => {
+    const pubkey = accounts[a.name] ?? fixed[a.name]
+    if (!pubkey) throw new Error(`Missing account ${a.name} for ${name}`)
+    return { pubkey, isSigner: !!a.signer, isWritable: !!a.writable }
+  })
+  return new TransactionInstruction({ programId: PROGRAM_ID, keys, data: Buffer.from(encodeInstruction(name, args)) })
+}
+
+export const createUsdcAtaIx = (payer: PublicKey, owner: PublicKey) =>
+  createAssociatedTokenAccountIdempotentInstruction(payer, usdcAta(owner), owner, USDC_MINT)
+
+// ---------- Typed accounts ----------
+
+export interface ConfigAccount {
+  admin: PublicKey
+  pending_admin: PublicKey | null
+  pauser: PublicKey
+  fee_recipient: PublicKey
+  usdc_mint: PublicKey
+  creator_fee_bps: number
+  protocol_fee_bps: number
+  lp_fee_bps: number
+  referral_share_bps: number
+  bond_amount: bigint
+  paused: boolean
+}
+
+export interface MarketAccount {
+  creator: PublicKey
+  nonce: bigint
+  tweet_id: bigint
+  question: string
+  criteria_hash: number[]
+  close_ts: bigint
+  resolve_deadline: bigint
+  created_at: bigint
+  resolved_at: bigint
+  status: number
+  outcome: number
+  yes_reserve: bigint
+  no_reserve: bigint
+  sets_outstanding: bigint
+  lp_supply: bigint
+  creator_fee_bps: number
+  protocol_fee_bps: number
+  lp_fee_bps: number
+  referral_share_bps: number
+  creator_fees_accrued: bigint
+  protocol_fees_accrued: bigint
+  kind: number
+  bond_held: bigint
+  bond_state: number
+}
+
+export interface PositionAccount {
+  owner: PublicKey
+  market: PublicKey
+  yes: bigint
+  no: bigint
+  lp: bigint
+}
+
+export interface CreatorStatsAccount {
+  creator: PublicKey
+  created: number
+  resolved: number
+  invalid: number
+  voided: number
+}
+
+export interface MarketRow {
+  address: PublicKey
+  m: MarketAccount
+}
+
+async function fetchDecoded<T>(name: string, addr: PublicKey): Promise<T | null> {
+  const info = await connection.getAccountInfo(addr)
+  if (!info || !info.owner.equals(PROGRAM_ID)) return null
+  return decodeAccount<T>(name, info.data)
+}
+
+export const fetchConfig = () => fetchDecoded<ConfigAccount>('Config', configPda())
+export const fetchPosition = (market: PublicKey, owner: PublicKey) => fetchDecoded<PositionAccount>('Position', positionPda(market, owner))
+export const fetchCreatorStats = (w: PublicKey) => fetchDecoded<CreatorStatsAccount>('CreatorStats', creatorStatsPda(w))
+
+export async function fetchMarkets(): Promise<MarketRow[]> {
+  const disc = accountDiscriminator('Market')
+  const accounts = await connection.getProgramAccounts(PROGRAM_ID, {
+    filters: [{ memcmp: { offset: 0, bytes: bs58encode(disc) } }],
+  })
+  const rows: MarketRow[] = []
+  for (const a of accounts) {
+    try {
+      rows.push({ address: a.pubkey, m: decodeAccount<MarketAccount>('Market', a.account.data) })
+    } catch {
+      /* skip accounts we cannot decode */
+    }
+  }
+  return rows.sort((x, y) => Number(y.m.created_at - x.m.created_at))
+}
+
+export async function fetchMarket(address: PublicKey): Promise<MarketAccount | null> {
+  return fetchDecoded<MarketAccount>('Market', address)
+}
+
+export async function fetchUsdcBalance(owner: PublicKey): Promise<bigint> {
+  try {
+    const r = await connection.getTokenAccountBalance(usdcAta(owner))
+    return BigInt(r.value.amount)
+  } catch {
+    return 0n
+  }
+}
+
+export const fetchSolBalance = async (owner: PublicKey) => BigInt(await connection.getBalance(owner))
+
+// ---------- base58 (for the memcmp filter) ----------
+
+const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+function bs58encode(bytes: Uint8Array): string {
+  let x = 0n
+  for (const b of bytes) x = (x << 8n) | BigInt(b)
+  let out = ''
+  while (x > 0n) {
+    out = ALPHABET[Number(x % 58n)] + out
+    x /= 58n
+  }
+  for (const b of bytes) {
+    if (b !== 0) break
+    out = '1' + out
+  }
+  return out
+}
+
+// ---------- Sending ----------
+
+export interface WalletSigner {
+  publicKey: PublicKey
+  signTransaction: (tx: Transaction) => Promise<Transaction>
+}
+
+/** Send instructions as one transaction. Surfaces program errors with readable names. */
+export async function sendInstructions(wallet: WalletSigner, ixs: TransactionInstruction[]): Promise<string> {
+  const tx = new Transaction().add(...ixs)
+  tx.feePayer = wallet.publicKey
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed')
+  tx.recentBlockhash = blockhash
+  const signed = await wallet.signTransaction(tx)
+  const sig = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false })
+  const res = await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, 'confirmed')
+  if (res.value.err) throw new Error(`Transaction failed: ${JSON.stringify(res.value.err)}`)
+  return sig
+}
+
+const ERR_BY_CODE: Record<number, string> = {}
+for (const e of (idl as unknown as { errors?: { code: number; name: string; msg?: string }[] }).errors ?? []) {
+  ERR_BY_CODE[e.code] = e.msg ?? e.name
+}
+
+/** Turn a wallet or RPC error into a short message a user can act on. */
+export function explainError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  if (/User rejected|rejected the request|Transaction cancelled/i.test(msg)) return 'You cancelled the request in your wallet.'
+  const m = /custom program error: 0x([0-9a-f]+)/i.exec(msg) ?? /"Custom":\s*(\d+)/.exec(msg)
+  if (m) {
+    const code = /0x/i.test(m[0]) ? parseInt(m[1], 16) : Number(m[1])
+    if (ERR_BY_CODE[code]) return ERR_BY_CODE[code]
+  }
+  if (/insufficient funds|0x1\b/i.test(msg)) return 'Not enough USDC or SOL for this transaction.'
+  return msg.length > 160 ? `${msg.slice(0, 160)}...` : msg
+}
+
+// ---------- History and rule text (read from transaction logs and the creation memo) ----------
+
+
+export const MEMO_PROGRAM = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr')
+
+export interface TradePoint {
+  sig: string
+  t: number
+  trader: string
+  side: number
+  usdc: bigint
+  shares: bigint
+  yes: bigint
+  no: bigint
+}
+
+interface TradeEventData {
+  trader: PublicKey
+  side: number
+  usdc: bigint
+  shares: bigint
+  yes_reserve: bigint
+  no_reserve: bigint
+}
+
+export async function fetchTrades(market: PublicKey, limit = 40): Promise<TradePoint[]> {
+  const sigs = await connection.getSignaturesForAddress(market, { limit }, 'confirmed')
+  const out: TradePoint[] = []
+  const chunk = 8
+  for (let i = 0; i < sigs.length; i += chunk) {
+    const batch = sigs.slice(i, i + chunk)
+    const txs = await Promise.all(
+      batch.map((s) => connection.getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' }).catch(() => null)),
+    )
+    txs.forEach((tx, j) => {
+      if (!tx || tx.meta?.err) return
+      for (const line of tx.meta?.logMessages ?? []) {
+        if (!line.startsWith('Program data: ')) continue
+        const ev = decodeEvent<TradeEventData>(line.slice('Program data: '.length))
+        if (ev?.name === 'Trade') {
+          out.push({
+            sig: batch[j].signature,
+            t: tx.blockTime ?? batch[j].blockTime ?? 0,
+            trader: ev.data.trader.toBase58(),
+            side: ev.data.side,
+            usdc: ev.data.usdc,
+            shares: ev.data.shares,
+            yes: ev.data.yes_reserve,
+            no: ev.data.no_reserve,
+          })
+        }
+      }
+    })
+  }
+  return out.sort((a, b) => a.t - b.t)
+}
+
+/** Reads the resolution rule the creator attached as a memo in the market creation transaction. */
+export async function fetchRuleText(market: PublicKey): Promise<string | null> {
+  let before: string | undefined
+  let oldest: string | null = null
+  for (let page = 0; page < 5; page++) {
+    const sigs = await connection.getSignaturesForAddress(market, { limit: 1000, before }, 'confirmed')
+    if (sigs.length === 0) break
+    oldest = sigs[sigs.length - 1].signature
+    if (sigs.length < 1000) break
+    before = oldest
+  }
+  if (!oldest) return null
+  const tx = await connection.getTransaction(oldest, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' })
+  if (!tx) return null
+  const msg = tx.transaction.message
+  const keys = msg.staticAccountKeys
+  for (const ix of msg.compiledInstructions) {
+    if (keys[ix.programIdIndex].equals(MEMO_PROGRAM)) {
+      const text = new TextDecoder().decode(ix.data)
+      if (text.startsWith('tm1|')) return text.slice(4)
+    }
+  }
+  return null
+}
+
+export async function sha256Bytes(text: string): Promise<number[]> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(d))
+}
+
+/** Current chain time, so close times are measured against the same clock the program uses. */
+export async function chainNow(): Promise<number> {
+  try {
+    const slot = await connection.getSlot('confirmed')
+    const t = await connection.getBlockTime(slot)
+    if (t) return t
+  } catch {
+    /* fall back to the local clock */
+  }
+  return Math.floor(Date.now() / 1000)
+}
