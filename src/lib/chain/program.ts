@@ -135,9 +135,11 @@ export const fetchCreatorStats = (w: PublicKey) => fetchDecoded<CreatorStatsAcco
 
 export async function fetchMarkets(): Promise<MarketRow[]> {
   const disc = accountDiscriminator('Market')
-  const accounts = await connection.getProgramAccounts(PROGRAM_ID, {
-    filters: [{ memcmp: { offset: 0, bytes: bs58encode(disc) } }],
-  })
+  const accounts = await withRetry(() =>
+    connection.getProgramAccounts(PROGRAM_ID, {
+      filters: [{ memcmp: { offset: 0, bytes: bs58encode(disc) } }],
+    }),
+  )
   const rows: MarketRow[] = []
   for (const a of accounts) {
     try {
@@ -228,6 +230,7 @@ export const MEMO_PROGRAM = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDL
 export interface TradePoint {
   sig: string
   t: number
+  kind: 'buy' | 'sell'
   trader: string
   side: number
   usdc: bigint
@@ -245,24 +248,51 @@ interface TradeEventData {
   no_reserve: bigint
 }
 
+async function withRetry<T>(fn: () => Promise<T>, tries = 5): Promise<T> {
+  let last: unknown
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fn()
+    } catch (e) {
+      last = e
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)))
+    }
+  }
+  throw last
+}
+
+/**
+ * Trade history for a market, read from transaction logs. Every request is retried, and the call
+ * throws when any trade cannot be loaded, so callers never mistake a failed load for "no trades".
+ */
 export async function fetchTrades(market: PublicKey, limit = 40): Promise<TradePoint[]> {
-  const sigs = await connection.getSignaturesForAddress(market, { limit }, 'confirmed')
+  const sigs = (await withRetry(() => connection.getSignaturesForAddress(market, { limit }, 'confirmed'))).filter((s) => !s.err)
   const out: TradePoint[] = []
-  const chunk = 8
+  const chunk = 3
   for (let i = 0; i < sigs.length; i += chunk) {
     const batch = sigs.slice(i, i + chunk)
     const txs = await Promise.all(
-      batch.map((s) => connection.getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' }).catch(() => null)),
+      batch.map((s) =>
+        withRetry(async () => {
+          const tx = await connection.getTransaction(s.signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' })
+          if (!tx) throw new Error('Transaction not available yet')
+          return tx
+        }),
+      ),
     )
     txs.forEach((tx, j) => {
-      if (!tx || tx.meta?.err) return
+      if (tx.meta?.err) return
+      let kind: 'buy' | 'sell' = 'buy'
       for (const line of tx.meta?.logMessages ?? []) {
+        const ixMatch = /^Program log: Instruction: (Buy|Sell)$/.exec(line)
+        if (ixMatch) kind = ixMatch[1] === 'Sell' ? 'sell' : 'buy'
         if (!line.startsWith('Program data: ')) continue
         const ev = decodeEvent<TradeEventData>(line.slice('Program data: '.length))
         if (ev?.name === 'Trade') {
           out.push({
             sig: batch[j].signature,
             t: tx.blockTime ?? batch[j].blockTime ?? 0,
+            kind,
             trader: ev.data.trader.toBase58(),
             side: ev.data.side,
             usdc: ev.data.usdc,

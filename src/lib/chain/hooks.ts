@@ -55,7 +55,8 @@ export function useTrades(marketId: string) {
     enabled: !!marketId,
     queryFn: () => fetchTrades(new PublicKey(marketId)),
     refetchInterval: 15_000,
-    retry: 1,
+    retry: 3,
+    retryDelay: (attempt) => 1000 * (attempt + 1),
   })
 }
 

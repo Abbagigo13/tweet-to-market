@@ -129,8 +129,7 @@ export async function voidExpired(w: WalletSigner, m: Market): Promise<string> {
 /** Claim winnings. If the wallet still holds liquidity shares they are withdrawn first, in the same transaction. */
 export async function claim(w: WalletSigner, m: Market, pos: Position): Promise<string> {
   const ixs: TransactionInstruction[] = [createUsdcAtaIx(w.publicKey, w.publicKey)]
-  const lockedAware = pos.lp > 0n
-  if (lockedAware) ixs.push(removeIx(w, m, pos.lp))
+  if (pos.lp > 0n) ixs.push(removeIx(w, m, pos.lp))
   ixs.push(
     buildIx('claim', {
       owner: w.publicKey,
@@ -152,5 +151,18 @@ export async function claimCreatorFees(w: WalletSigner, m: Market): Promise<stri
 export async function claimBond(w: WalletSigner, m: Market): Promise<string> {
   return sendInstructions(w, [
     buildIx('claim_bond', { creator: w.publicKey, market: m.address, vault: vaultPda(m.address), creator_usdc: usdcAta(w.publicKey) }),
+  ])
+}
+
+export async function claimProtocolFees(w: WalletSigner, m: Market): Promise<string> {
+  return sendInstructions(w, [
+    createUsdcAtaIx(w.publicKey, w.publicKey),
+    buildIx('claim_protocol_fees', {
+      signer: w.publicKey,
+      config: configPda(),
+      market: m.address,
+      vault: vaultPda(m.address),
+      recipient_usdc: usdcAta(w.publicKey),
+    }),
   ])
 }

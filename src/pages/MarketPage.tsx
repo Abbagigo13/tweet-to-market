@@ -187,6 +187,7 @@ export default function MarketPage() {
   const y = priceYes(m.pool)
   const tradable = m.status === 'open' && now < m.closeTs
   const trades = tradesQ.data ?? []
+  const tradesFailed = tradesQ.isError && !tradesQ.data
   const history = trades.map((t) => ({ t: t.t, p: Number(t.no) / Number(t.yes + t.no) }))
   const volume = trades.reduce((a, t) => a + t.usdc, 0n)
   const value = (Number(pos.yes) * y + Number(pos.no) * (1 - y)) / 1e6
@@ -242,13 +243,19 @@ export default function MarketPage() {
             <div className="mt-6">
               <OddsChart data={history} />
               <p className="mt-2 text-xs text-bone-mute">
-                {tradesQ.isLoading ? 'Loading trades...' : trades.length === 0 ? 'No trades yet.' : `YES price after each of the last ${trades.length} trades.`}
+                {tradesQ.isLoading
+                  ? 'Loading trades...'
+                  : tradesFailed
+                    ? 'Trade history could not be loaded.'
+                    : trades.length === 0
+                      ? 'No trades yet.'
+                      : `YES price after each of the last ${trades.length} trades.`}
               </p>
             </div>
           </section>
 
           <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
-            <Stat label="Volume" value={`$${usd(volume)}`} sub="Recent trades" />
+            <Stat label="Volume" value={tradesFailed ? '--' : `$${usd(volume)}`} sub="Recent trades" />
             <Stat label="Pool backing" value={`$${usd(m.pool.sets)}`} />
             <Stat label="Fees" value={`${Number(totalBps(m.fees)) / 100}%`} sub="Fixed at creation" />
             <Stat label={m.status === 'open' ? (now < m.closeTs ? 'Closes in' : 'Closed') : 'Settled'} value={m.status === 'open' && now < m.closeTs ? timeLeft(m.closeTs, now) : '--'} />
@@ -290,14 +297,21 @@ export default function MarketPage() {
           <Liquidity m={m} pos={pos} />
 
           <Card title="Recent trades">
-            {trades.length === 0 ? (
+            {tradesFailed ? (
+              <div className="flex flex-wrap items-center gap-3 text-sm text-bone-dim">
+                <span>Could not load the trade history from the network.</span>
+                <button className="btn btn-ghost !min-h-[36px]" onClick={() => void tradesQ.refetch()} disabled={tradesQ.isFetching}>
+                  {tradesQ.isFetching ? 'Retrying...' : 'Retry'}
+                </button>
+              </div>
+            ) : trades.length === 0 ? (
               <p className="text-sm text-bone-mute">{tradesQ.isLoading ? 'Loading...' : 'No trades yet.'}</p>
             ) : (
               <ul className="divide-y divide-line text-sm">
                 {[...trades].reverse().slice(0, 8).map((t) => (
                   <li key={t.sig} className="flex justify-between gap-4 py-2.5">
                     <span>
-                      <span className="num text-bone-mute">{shortId(t.trader)}</span> bought {t.side === 0 ? 'YES' : 'NO'} for <span className="num">{usd(t.usdc)}</span>
+                      <span className="num text-bone-mute">{shortId(t.trader)}</span> {t.kind === 'sell' ? 'sold' : 'bought'} {t.side === 0 ? 'YES' : 'NO'} for <span className="num">{usd(t.usdc)}</span>
                     </span>
                     <span className="num shrink-0 text-xs text-bone-mute">{new Date(t.t * 1000).toLocaleTimeString()}</span>
                   </li>

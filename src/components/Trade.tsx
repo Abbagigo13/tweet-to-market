@@ -4,7 +4,7 @@ import { claimable, priceOf, quoteBuy, quoteSellShares, type Side } from '@/lib/
 import { cents, parseInput, pct, timeLeft, usd } from '@/lib/format'
 import { ErrorNote } from '@/components/ui'
 import { useWallet } from '@/lib/chain/wallet'
-import { useRefresh } from '@/lib/chain/hooks'
+import { useConfig, useRefresh } from '@/lib/chain/hooks'
 import { explainError, explorerTx } from '@/lib/chain/program'
 import * as act from '@/lib/chain/actions'
 import type { Market, Position } from '@/lib/chain/view'
@@ -240,6 +240,8 @@ export function SettlePanel({ m, pos, now }: { m: Market; pos: Position; now: nu
   const r = useRunner()
   const signer = w.signer
   const mine = !!w.publicKey && w.publicKey.toBase58() === m.creator
+  const feeRecipient = useConfig().data?.fee_recipient.toBase58()
+  const isFeeRecipient = !!w.publicKey && w.publicKey.toBase58() === feeRecipient
 
   const closed = now >= m.closeTs
   const pastDeadline = now > m.resolveDeadline
@@ -282,7 +284,11 @@ export function SettlePanel({ m, pos, now }: { m: Market; pos: Position; now: nu
     body = (
       <>
         <p className="font-display text-xl font-semibold">{m.status === 'voided' ? 'Voided' : `Resolved ${m.outcome.toUpperCase()}`}</p>
-        <p className="mt-1 text-sm text-bone-dim">{m.status === 'voided' ? 'Each share pays 0.50 USDC.' : 'Each winning share pays 1.00 USDC.'}</p>
+        <p className="mt-1 text-sm text-bone-dim">
+          {m.outcome === 'invalid'
+            ? 'Each YES or NO share pays 0.50 USDC (half of your YES + NO shares).'
+            : 'Each winning share pays 1.00 USDC.'}
+        </p>
         <WalletGate>
           <button
             disabled={r.busy || payout <= 0n}
@@ -303,6 +309,11 @@ export function SettlePanel({ m, pos, now }: { m: Market; pos: Position; now: nu
       {mine && m.creatorFees > 0n && (
         <button className="btn btn-ghost mt-3 w-full" disabled={r.busy} onClick={() => void r.run(() => act.claimCreatorFees(signer!, m), 'Creator fees claimed')}>
           Claim {usd(m.creatorFees, 4)} USDC creator fees
+        </button>
+      )}
+      {isFeeRecipient && m.protocolFees > 0n && (
+        <button className="btn btn-ghost mt-3 w-full" disabled={r.busy} onClick={() => void r.run(() => act.claimProtocolFees(signer!, m), 'Protocol fees claimed')}>
+          Claim {usd(m.protocolFees, 4)} USDC protocol fees
         </button>
       )}
       {mine && m.bondState === 'claimable' && (
