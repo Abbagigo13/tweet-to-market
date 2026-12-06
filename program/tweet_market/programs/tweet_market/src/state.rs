@@ -274,3 +274,9 @@ pub struct Paused {
 pub struct Unpaused {
     pub by: Pubkey,
 }
+
+#[event]
+pub struct ReferralClaimed {
+    pub referrer: Pubkey,
+    pub amount: u64,
+}

@@ -9,10 +9,9 @@ pub use state::*;
 pub use contexts::*;
 
 use crate::math::{
-    quote_add_liquidity, quote_buy, quote_remove_liquidity, quote_sell, to_u64,
+    quote_add_liquidity, quote_buy, quote_remove_liquidity, quote_sell, referral_cut, to_u64,
 };
 
-// PLACEHOLDER id (Anchor's template id). Replace with your own program id.
 declare_id!("GCxUJ6X36rsCzS3XuUEFkBrzKQuZ5asr77PhU8uqZa9Y");
 
 // ---------- Private helpers ----------
@@ -49,6 +48,25 @@ fn transfer_out<'info>(
         from: vault.to_account_info(),
         to: user_ata.to_account_info(),
         authority: market.to_account_info(),
+    };
+    let cpi = CpiContext::new_with_signer(token_program.key(), accounts, signer_seeds);
+    token::transfer(cpi, amount)
+}
+
+fn transfer_out_config<'info>(
+    vault: &Account<'info, TokenAccount>,
+    user_ata: &Account<'info, TokenAccount>,
+    config: &Account<'info, Config>,
+    token_program: &Program<'info, Token>,
+    amount: u64,
+) -> Result<()> {
+    let bump = [config.bump];
+    let seeds: &[&[u8]] = &[b"config", &bump];
+    let signer_seeds: &[&[&[u8]]] = &[seeds];
+    let accounts = Transfer {
+        from: vault.to_account_info(),
+        to: user_ata.to_account_info(),
+        authority: config.to_account_info(),
     };
     let cpi = CpiContext::new_with_signer(token_program.key(), accounts, signer_seeds);
     token::transfer(cpi, amount)
@@ -253,6 +271,17 @@ pub mod tweet_market {
         Ok(())
     }
 
+    pub fn register_referrer(ctx: Context<RegisterReferrer>) -> Result<()> {
+        let wallet = ctx.accounts.signer.key();
+        let bump = ctx.bumps.referrer;
+        ctx.accounts.referrer.set_inner(Referrer {
+            wallet,
+            accrued: 0,
+            bump,
+        });
+        Ok(())
+    }
+
     // ----- Markets -----
 
     pub fn create_market(
@@ -416,6 +445,24 @@ pub mod tweet_market {
         let market_key = ctx.accounts.market.key();
         let trader_key = ctx.accounts.trader.key();
 
+        // Referral: applies only when both optional accounts are passed.
+        let mut referral: u64 = 0;
+        if ctx.accounts.referrer.is_some() && ctx.accounts.ref_vault.is_some() {
+            if let Some(r) = ctx.accounts.referrer.as_ref() {
+                require!(r.wallet != trader_key, TweetMarketError::SelfReferral);
+            }
+            referral = to_u64(referral_cut(
+                u128::from(protocol_fee),
+                u128::from(ctx.accounts.market.referral_share_bps),
+            )?)?;
+        }
+        let protocol_kept = protocol_fee
+            .checked_sub(referral)
+            .ok_or(TweetMarketError::MathOverflow)?;
+        let to_market_vault = usdc_in
+            .checked_sub(referral)
+            .ok_or(TweetMarketError::MathOverflow)?;
+
         let market = &mut ctx.accounts.market;
         market.yes_reserve = new_yes;
         market.no_reserve = new_no;
@@ -429,7 +476,7 @@ pub mod tweet_market {
             .ok_or(TweetMarketError::MathOverflow)?;
         market.protocol_fees_accrued = market
             .protocol_fees_accrued
-            .checked_add(protocol_fee)
+            .checked_add(protocol_kept)
             .ok_or(TweetMarketError::MathOverflow)?;
 
         let position = &mut ctx.accounts.position;
@@ -445,13 +492,34 @@ pub mod tweet_market {
                 .ok_or(TweetMarketError::MathOverflow)?;
         }
 
+        if referral > 0 {
+            if let Some(r) = ctx.accounts.referrer.as_mut() {
+                r.accrued = r
+                    .accrued
+                    .checked_add(referral)
+                    .ok_or(TweetMarketError::MathOverflow)?;
+            }
+        }
+
         transfer_in(
             &ctx.accounts.trader_usdc,
             &ctx.accounts.vault,
             &ctx.accounts.trader,
             &ctx.accounts.token_program,
-            usdc_in,
+            to_market_vault,
         )?;
+
+        if referral > 0 {
+            if let Some(rv) = ctx.accounts.ref_vault.as_ref() {
+                transfer_in(
+                    &ctx.accounts.trader_usdc,
+                    rv,
+                    &ctx.accounts.trader,
+                    &ctx.accounts.token_program,
+                    referral,
+                )?;
+            }
+        }
 
         emit!(Trade {
             market: market_key,
@@ -932,6 +1000,29 @@ pub mod tweet_market {
         emit!(BondPaid {
             market: market_key,
             to: creator_key,
+            amount,
+        });
+        Ok(())
+    }
+
+    pub fn claim_referral(ctx: Context<ClaimReferral>) -> Result<()> {
+        let amount = ctx.accounts.referrer.accrued;
+        require!(amount > 0, TweetMarketError::NothingToClaim);
+
+        let referrer_key = ctx.accounts.signer.key();
+
+        ctx.accounts.referrer.accrued = 0;
+
+        transfer_out_config(
+            &ctx.accounts.ref_vault,
+            &ctx.accounts.wallet_usdc,
+            &ctx.accounts.config,
+            &ctx.accounts.token_program,
+            amount,
+        )?;
+
+        emit!(ReferralClaimed {
+            referrer: referrer_key,
             amount,
         });
         Ok(())

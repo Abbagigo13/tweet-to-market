@@ -347,3 +347,18 @@ pub fn quote_remove_liquidity(
 
     Ok(RemoveLiquidityQuote { yes_out, no_out })
 }
+
+// ---------- Referral ----------
+
+/// Referrer's cut of the protocol fee: protocol_fee * share_bps / 10000, rounded down.
+/// Errors with FeeTooHigh if share_bps exceeds 10000.
+pub fn referral_cut(protocol_fee: u128, share_bps: u128) -> Result<u128> {
+    if share_bps > BPS_DENOM {
+        return err!(TweetMarketError::FeeTooHigh);
+    }
+    let cut = protocol_fee
+        .checked_mul(share_bps)
+        .and_then(|x| x.checked_div(BPS_DENOM))
+        .ok_or(error!(TweetMarketError::MathOverflow))?;
+    Ok(cut)
+}

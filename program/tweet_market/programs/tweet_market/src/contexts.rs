@@ -172,6 +172,61 @@ pub struct OpenPosition<'info> {
     pub system_program: Program<'info, System>,
 }
 
+// ---------- Referrals ----------
+
+#[derive(Accounts)]
+pub struct RegisterReferrer<'info> {
+    #[account(mut)]
+    pub signer: Signer<'info>,
+
+    #[account(
+        init,
+        payer = signer,
+        space = 8 + Referrer::INIT_SPACE,
+        seeds = [b"referrer", signer.key().as_ref()],
+        bump
+    )]
+    pub referrer: Account<'info, Referrer>,
+
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct ClaimReferral<'info> {
+    pub signer: Signer<'info>,
+
+    #[account(
+        seeds = [b"config"],
+        bump = config.bump
+    )]
+    pub config: Account<'info, Config>,
+
+    #[account(
+        mut,
+        seeds = [b"ref_vault"],
+        bump = config.ref_vault_bump,
+        token::mint = config.usdc_mint,
+        token::authority = config
+    )]
+    pub ref_vault: Account<'info, TokenAccount>,
+
+    #[account(
+        mut,
+        seeds = [b"referrer", signer.key().as_ref()],
+        bump = referrer.bump
+    )]
+    pub referrer: Account<'info, Referrer>,
+
+    #[account(
+        mut,
+        token::mint = config.usdc_mint,
+        token::authority = signer
+    )]
+    pub wallet_usdc: Account<'info, TokenAccount>,
+
+    pub token_program: Program<'info, Token>,
+}
+
 // ---------- Trading ----------
 
 #[derive(Accounts)]
@@ -210,6 +265,22 @@ pub struct Buy<'info> {
         bump = position.bump
     )]
     pub position: Account<'info, Position>,
+
+    #[account(
+        mut,
+        seeds = [b"referrer", referrer.wallet.as_ref()],
+        bump = referrer.bump
+    )]
+    pub referrer: Option<Account<'info, Referrer>>,
+
+    #[account(
+        mut,
+        seeds = [b"ref_vault"],
+        bump = config.ref_vault_bump,
+        token::mint = config.usdc_mint,
+        token::authority = config
+    )]
+    pub ref_vault: Option<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
 }
