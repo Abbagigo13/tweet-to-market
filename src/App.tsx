@@ -3,6 +3,7 @@ import { BrowserRouter, Outlet, Route, Routes, useLocation } from 'react-router-
 import { AppNav, MobileTabs, SiteFooter, SiteNav } from '@/components/Chrome'
 import Landing from '@/pages/Landing'
 import Docs from '@/pages/Docs'
+import News from '@/pages/News'
 import Feed from '@/pages/Feed'
 import Create from '@/pages/Create'
 import MarketPage from '@/pages/MarketPage'
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="/app" element={<AppLayout />}>
           <Route index element={<Feed />} />
           <Route path="create" element={<Create />} />
+          <Route path="news" element={<News />} />
           <Route path="admin" element={<Admin />} />
           <Route path="market/:id" element={<MarketPage />} />
         </Route>

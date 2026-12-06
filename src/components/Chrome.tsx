@@ -133,6 +133,7 @@ export function AppNav() {
           <nav className="hidden items-center sm:flex" aria-label="App">
             <NavLink to="/app" end className={link}>Markets</NavLink>
             <NavLink to="/app/create" className={link}>Create</NavLink>
+            <NavLink to="/app/news" className={link}>News</NavLink>
             <NavLink to="/docs" className={link}>Docs</NavLink>
             <NavLink to="/app/admin" className={link}>Setup</NavLink>
           </nav>
@@ -167,6 +168,7 @@ export function MobileTabs() {
     <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-ink/95 backdrop-blur-md sm:hidden" aria-label="App tabs">
       <NavLink to="/app" end className={link}>Markets</NavLink>
       <NavLink to="/app/create" className={link}>Create</NavLink>
+      <NavLink to="/app/news" className={link}>News</NavLink>
       <NavLink to="/docs" className={link}>Docs</NavLink>
     </nav>
   )

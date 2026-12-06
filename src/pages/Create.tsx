@@ -94,8 +94,8 @@ export default function Create() {
               <p className="mt-1 text-xs text-bone-dim">You call the outcome after close and lock a bond.</p>
             </div>
             <div className="border border-line p-4 opacity-60" aria-disabled="true">
-              <p className="font-display font-semibold">Price (Pyth)</p>
-              <p className="mt-1 text-xs text-bone-mute">Settles itself from a price feed with no creator trust. Coming in the next program upgrade.</p>
+              <p className="font-display font-semibold">Pyth price data</p>
+              <p className="mt-1 text-xs text-bone-mute">Coming soon. On the roadmap, not built yet. Every market today is created and resolved manually.</p>
             </div>
           </div>
         </fieldset>

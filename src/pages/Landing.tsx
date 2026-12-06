@@ -37,7 +37,7 @@ function Section({ id, eyebrow, title, children }: { id: string; eyebrow: string
 const FACTS = [
   { k: '5 USDC', v: 'Minimum seed to open a market' },
   { k: '5 USDC bond', v: 'Locked by creators, returned when they resolve' },
-  { k: 'Pyth', v: 'Price markets settle with no creator trust' },
+  { k: 'Pyth', v: 'Price data coming soon, on the roadmap' },
   { k: '7 days', v: 'Default window before a silent creator is voided' },
 ]
 
@@ -56,12 +56,12 @@ const FEATURES: { i: typeof Link2; t: string; d: string; soon?: boolean }[] = [
   { i: Lock, t: 'Exits never freeze', d: 'A pause key can stop new trades. Redeeming, removing liquidity and claiming always stay open.' },
   { i: Smartphone, t: 'Built for the phone', d: 'Trading opens as a bottom sheet with large targets, because most tweets are read on mobile.' },
   { i: BadgeCheck, t: 'Bonded creators', d: 'Creators lock a bond. Resolve honestly and get it back. Resolve invalid or go silent and it goes to the pool.' },
-  { i: Gauge, t: 'Self-settling price markets', d: 'Questions like "SOL above $300 at close" settle from a verified Pyth price, with no creator involved.', soon: true },
-  { i: Share2, t: 'Earn by sharing', d: 'Share a market with your referral link and earn part of the protocol fee on trades that come through it.', soon: true },
+  { i: Gauge, t: 'Pyth price data', d: 'Coming soon. Price-based markets that read a Pyth price are on the roadmap. They are not built yet, so every market today is created and resolved manually.', soon: true },
+  { i: Share2, t: 'Earn by sharing', d: 'Share a market with your referral link and earn part of the protocol fee on trades that come through it.' },
 ]
 
 const FAQ = [
-  { q: 'Who decides the outcome?', a: 'Price questions settle from a verified Pyth price, with no creator involved. Everything else is called by the market creator, once, after close, using a rule written before anyone trades. The creator locks a bond. If they never resolve, anyone can void the market, each share pays 0.50 USDC and the bond goes to the pool.' },
+  { q: 'Who decides the outcome?', a: 'Every market is called by its creator, once, after close, using a rule written before anyone trades. Pyth price data is coming soon and is on the roadmap, so there is no automatic resolution yet. The creator locks a bond. If they never resolve, anyone can void the market, each share pays 0.50 USDC and the bond goes to the pool.' },
   { q: 'Why would I trust a creator?', a: 'You do not have to for price questions. For the rest, each market shows the creator record (created, resolved, invalid, left unresolved), whether they trade their own market, the written rule and a countdown. A bond limits sloppiness, not a confident lie, so size your bet to the creator.' },
   { q: 'Is this live on mainnet?', a: 'No. It runs on Solana devnet with test USDC. Mainnet comes only after an independent review.' },
   { q: 'What are the fees?', a: 'Defaults are 0.5% to the creator, 1.0% to liquidity providers and 0.5% to the protocol on each trade, fixed when the market opens. Each is capped at 2%. There is no fee on claims.' },
@@ -153,7 +153,7 @@ export default function Landing() {
               <div className="hairline h-full bg-ink-2 p-6 transition-colors hover:border-signal/50">
                 <div className="flex items-center justify-between">
                   <f.i size={22} className="text-bone-dim" />
-                  {f.soon && <span className="label border border-line-strong px-2 py-1">With devnet program</span>}
+                  {f.soon && <span className="label border border-line-strong px-2 py-1">Coming soon</span>}
                 </div>
                 <h3 className="mt-5 text-lg font-semibold">{f.t}</h3>
                 <p className="mt-2 text-sm text-bone-dim">{f.d}</p>

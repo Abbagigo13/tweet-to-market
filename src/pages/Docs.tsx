@@ -89,7 +89,7 @@ export default function Docs() {
             TweetMarket turns a tweet into a binary YES/NO market funded in USDC. Traders buy shares from a pool. Each winning share pays 1 USDC when the market resolves.
           </p>
           <p>
-            <strong>Status.</strong> The program is deployed on Solana devnet and this app talks to it directly with your wallet, using test USDC. Price markets and referrals arrive in the next program upgrade. The program id is shown on the Setup page.
+            <strong>Status.</strong> The program is deployed on Solana devnet and this app talks to it directly with your wallet, using test USDC. Markets are created manually and resolved by their creator, and referrals are live. Pyth price data is coming soon and is on the roadmap. The program id is shown on the Setup page.
           </p>
         </Block>
 
@@ -133,7 +133,6 @@ export default function Docs() {
               ['remove_liquidity', 'LP', 'Always allowed, even paused.'],
               ['redeem_sets', 'Holder', 'Burn YES + NO for USDC, always allowed.'],
               ['resolve', 'Creator', 'Manual markets only, between close and the resolve deadline, once.'],
-              ['resolve_with_oracle', 'Anyone', 'Price markets only. Needs the first verified Pyth update at or after close.'],
               ['claim_bond', 'Creator', 'After a YES or NO resolve.'],
               ['register_referrer / claim_referral', 'Referrer', 'Registers once, then claims earned referral fees.'],
               ['void_expired', 'Anyone', 'After the deadline if unresolved.'],
@@ -162,7 +161,7 @@ export default function Docs() {
         <Block id="security" title="Security model">
           <ul className="list-disc space-y-2 pl-5">
             <li>The vault always holds exactly the USDC backing outstanding shares plus unclaimed fees and any held bond.</li>
-            <li>Price markets read a verified Pyth update: it must be the first update after close, for the right feed, with a tight confidence interval. Reading is free; a resolver pays only the transaction fee and refundable rent.</li>
+            <li>Pyth price data is coming soon. It is on the roadmap and is not built yet, so every market today is created and resolved manually by its creator.</li>
             <li>Admin and pauser keys cannot move funds or set an outcome.</li>
             <li>The pause switch never blocks exits.</li>
             <li><strong>Creator trust (manual markets):</strong> the creator picks the outcome. The bond only covers sloppiness, not a confident lie. Read the rule, the creator record and their own trades before you trade.</li>
