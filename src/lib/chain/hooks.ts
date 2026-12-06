@@ -1,6 +1,6 @@
 import { PublicKey } from '@solana/web3.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { fetchConfig, fetchCreatorStats, fetchMarkets, fetchMarket, fetchPosition, fetchRuleText, fetchTrades, sha256Bytes } from './program'
+import { fetchConfig, fetchCreatorStats, fetchMarkets, fetchMarket, fetchPosition, fetchReferrer, fetchRuleText, fetchTrades, sha256Bytes } from './program'
 import { toMarket, EMPTY_POSITION, type Market, type Position } from './view'
 
 export function useMarkets() {
@@ -42,6 +42,15 @@ export function useCreatorStats(creator: string) {
   return useQuery({
     queryKey: ['creator-stats', creator],
     queryFn: () => fetchCreatorStats(new PublicKey(creator)),
+    staleTime: 10_000,
+  })
+}
+
+export function useReferrer(wallet: PublicKey | null) {
+  return useQuery({
+    queryKey: ['referrer', wallet?.toBase58() ?? ''],
+    enabled: !!wallet,
+    queryFn: () => (wallet ? fetchReferrer(wallet) : Promise.resolve(null)),
     staleTime: 10_000,
   })
 }

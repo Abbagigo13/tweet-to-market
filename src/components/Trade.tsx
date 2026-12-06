@@ -4,7 +4,9 @@ import { claimable, priceOf, quoteBuy, quoteSellShares, type Side } from '@/lib/
 import { cents, parseInput, pct, timeLeft, usd } from '@/lib/format'
 import { ErrorNote } from '@/components/ui'
 import { useWallet } from '@/lib/chain/wallet'
-import { useConfig, useRefresh } from '@/lib/chain/hooks'
+import { useConfig, useRefresh, useReferrer } from '@/lib/chain/hooks'
+import { usesNextIdl } from '@/lib/chain/codec'
+import { getReferral } from '@/lib/referral'
 import { UnconfirmedTxError, explainError, explorerTx } from '@/lib/chain/program'
 import * as act from '@/lib/chain/actions'
 import type { Market, Position } from '@/lib/chain/view'
@@ -98,6 +100,11 @@ export function TradePanel({ m, pos }: { m: Market; pos: Position }) {
   const [side, setSide] = useState<Side>('yes')
   const [amount, setAmount] = useState('')
 
+  const refWallet = usesNextIdl ? getReferral() : null
+  const refQ = useReferrer(refWallet)
+  // Only count the referral when that wallet is registered onchain and is not the buyer.
+  const refActive = !!refWallet && !!refQ.data && !(w.publicKey && refWallet.equals(w.publicKey))
+
   const raw = parseInput(amount)
   const held = pos[side]
   const balance = w.usdc ?? 0n
@@ -116,7 +123,7 @@ export function TradePanel({ m, pos }: { m: Market; pos: Position }) {
     const sideNum = side === 'yes' ? 0 : 1
     let ok = false
     if (mode === 'buy' && buyQ) {
-      ok = await r.run(() => act.buy(w.signer!, m, sideNum, raw, (buyQ.sharesOut * SLIPPAGE_NUM) / 100n), `Bought ${usd(buyQ.sharesOut)} ${side.toUpperCase()} shares`)
+      ok = await r.run(() => act.buy(w.signer!, m, sideNum, raw, (buyQ.sharesOut * SLIPPAGE_NUM) / 100n, refActive ? refWallet : null), `Bought ${usd(buyQ.sharesOut)} ${side.toUpperCase()} shares`)
     } else if (mode === 'sell' && sellQ) {
       ok = await r.run(() => act.sell(w.signer!, m, sideNum, sellQ.usdcOut, raw), `Sold for ${usd(sellQ.usdcOut)} USDC`)
     }
@@ -232,6 +239,11 @@ export function TradePanel({ m, pos }: { m: Market; pos: Position }) {
           </button>
         </WalletGate>
         <TxResult error={r.error} note={r.note} sig={r.sig} />
+        {refActive && (
+          <p className="text-center text-xs text-bone-dim">
+            You arrived through a referral link. Part of the protocol fee goes to the person who shared it. Your price does not change.
+          </p>
+        )}
         <p className="text-center text-xs text-bone-mute">Solana devnet, test USDC. Price now {pct(priceOf(m.pool, side))}.</p>
       </div>
     </div>

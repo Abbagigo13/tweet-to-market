@@ -1,5 +1,13 @@
 import { PublicKey } from '@solana/web3.js'
-import rawIdl from './idl.json'
+import currentIdl from './idl.json'
+import nextIdl from './idl.next.json'
+
+/**
+ * The app reads the deployed program's IDL. `VITE_IDL=next` switches to the referral upgrade's IDL.
+ * Leave it unset until the upgraded program is deployed.
+ */
+export const usesNextIdl = import.meta.env.VITE_IDL === 'next'
+const rawIdl = usesNextIdl ? nextIdl : currentIdl
 
 /** Minimal Borsh codec driven by the Anchor IDL, so layouts always match the deployed program. */
 
@@ -13,6 +21,7 @@ interface IdlAccountMeta {
   name: string
   writable?: boolean
   signer?: boolean
+  optional?: boolean
   address?: string
 }
 interface IdlInstruction {

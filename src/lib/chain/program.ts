@@ -7,7 +7,7 @@ import {
   clusterApiUrl,
 } from '@solana/web3.js'
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction } from '@solana/spl-token'
-import { accountDiscriminator, decodeAccount, decodeEvent, encodeInstruction, idl, instructionDef } from './codec'
+import { accountDiscriminator, decodeAccount, decodeEvent, encodeInstruction, idl, instructionDef, usesNextIdl } from './codec'
 
 export const PROGRAM_ID = new PublicKey(idl.address)
 /** Circle's devnet USDC (https://developers.circle.com/stablecoins/usdc-contract-addresses). */
@@ -99,6 +99,7 @@ const pda = (seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, PRO
 
 export const configPda = () => pda([enc.encode('config')])
 export const refVaultPda = () => pda([enc.encode('ref_vault')])
+export const referrerPda = (w: PublicKey) => pda([enc.encode('referrer'), w.toBytes()])
 export const creatorStatsPda = (w: PublicKey) => pda([enc.encode('creator'), w.toBytes()])
 export const marketPda = (creator: PublicKey, nonce: bigint) => pda([enc.encode('market'), creator.toBytes(), u64le(nonce)])
 export const vaultPda = (market: PublicKey) => pda([enc.encode('vault'), market.toBytes()])
@@ -114,7 +115,10 @@ export function buildIx(name: string, accounts: Record<string, PublicKey>, args:
     system_program: SystemProgram.programId,
   }
   const keys = def.accounts.map((a) => {
-    const pubkey = accounts[a.name] ?? fixed[a.name]
+    const given = accounts[a.name]
+    // An omitted optional account is replaced by the program id, as Anchor expects.
+    if (!given && a.optional) return { pubkey: PROGRAM_ID, isSigner: false, isWritable: false }
+    const pubkey = given ?? fixed[a.name]
     if (!pubkey) throw new Error(`Missing account ${a.name} for ${name}`)
     return { pubkey, isSigner: !!a.signer, isWritable: !!a.writable }
   })
@@ -196,6 +200,12 @@ async function fetchDecoded<T>(name: string, addr: PublicKey): Promise<T | null>
 
 export const fetchConfig = () => fetchDecoded<ConfigAccount>('Config', configPda())
 export const fetchPosition = (market: PublicKey, owner: PublicKey) => fetchDecoded<PositionAccount>('Position', positionPda(market, owner))
+export interface ReferrerAccount {
+  wallet: PublicKey
+  accrued: bigint
+}
+/** Only exists in the upgraded program. Returns null when the wallet is not registered (or the program has no referrals yet). */
+export const fetchReferrer = (w: PublicKey) => (usesNextIdl ? fetchDecoded<ReferrerAccount>('Referrer', referrerPda(w)) : Promise.resolve(null))
 export const fetchCreatorStats = (w: PublicKey) => fetchDecoded<CreatorStatsAccount>('CreatorStats', creatorStatsPda(w))
 
 export async function fetchMarkets(): Promise<MarketRow[]> {

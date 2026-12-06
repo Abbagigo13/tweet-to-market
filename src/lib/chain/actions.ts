@@ -8,8 +8,11 @@ import {
   creatorStatsPda,
   fetchCreatorStats,
   fetchPosition,
+  fetchReferrer,
   marketPda,
   positionPda,
+  refVaultPda,
+  referrerPda,
   sendInstructions,
   sha256Bytes,
   USDC_MINT,
@@ -17,6 +20,7 @@ import {
   vaultPda,
   type WalletSigner,
 } from './program'
+import { usesNextIdl } from './codec'
 import type { Market, Position } from './view'
 
 const RULE_MAX_BYTES = 400
@@ -88,10 +92,44 @@ export async function createMarket(w: WalletSigner, p: CreateParams): Promise<{ 
   return { sig: await sendInstructions(w, ixs), market }
 }
 
-export async function buy(w: WalletSigner, m: Market, side: 0 | 1, usdcIn: bigint, minSharesOut: bigint): Promise<string> {
+/**
+ * Buy shares. When a referrer wallet is given, its Referrer account is included only if the upgraded
+ * program is in use, the account exists onchain, and the referrer is not the buyer. Otherwise the buy
+ * is sent exactly as before.
+ */
+export async function buy(
+  w: WalletSigner,
+  m: Market,
+  side: 0 | 1,
+  usdcIn: bigint,
+  minSharesOut: bigint,
+  referrer?: PublicKey | null,
+): Promise<string> {
   const ixs = [createUsdcAtaIx(w.publicKey, w.publicKey), ...(await openPositionIfNeeded(w, m))]
-  ixs.push(buildIx('buy', tradeAccounts(w, m), { side, usdc_in: usdcIn, min_shares_out: minSharesOut }))
+  const accounts: Record<string, PublicKey> = { ...tradeAccounts(w, m) }
+  if (usesNextIdl && referrer && !referrer.equals(w.publicKey) && (await fetchReferrer(referrer))) {
+    accounts.referrer = referrerPda(referrer)
+    accounts.ref_vault = refVaultPda()
+  }
+  ixs.push(buildIx('buy', accounts, { side, usdc_in: usdcIn, min_shares_out: minSharesOut }))
   return sendInstructions(w, ixs)
+}
+
+export async function registerReferrer(w: WalletSigner): Promise<string> {
+  return sendInstructions(w, [buildIx('register_referrer', { signer: w.publicKey, referrer: referrerPda(w.publicKey) })])
+}
+
+export async function claimReferral(w: WalletSigner): Promise<string> {
+  return sendInstructions(w, [
+    createUsdcAtaIx(w.publicKey, w.publicKey),
+    buildIx('claim_referral', {
+      signer: w.publicKey,
+      config: configPda(),
+      ref_vault: refVaultPda(),
+      referrer: referrerPda(w.publicKey),
+      wallet_usdc: usdcAta(w.publicKey),
+    }),
+  ])
 }
 
 export async function sell(w: WalletSigner, m: Market, side: 0 | 1, usdcOut: bigint, maxSharesIn: bigint): Promise<string> {

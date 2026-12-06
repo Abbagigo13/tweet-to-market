@@ -10,10 +10,12 @@ import { Toaster } from 'sonner'
 import { config } from './config'
 import App from './App'
 import { installShareSync } from './lib/share'
+import { captureReferral } from './lib/referral'
 import './index.css'
 
 const queryClient = new QueryClient()
 
+captureReferral()
 installShareSync()
 
 createRoot(document.getElementById('root')!).render(

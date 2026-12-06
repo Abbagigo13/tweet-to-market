@@ -5,7 +5,8 @@ import { ArrowLeft, Check, Copy, ExternalLink, Loader2 } from 'lucide-react'
 import { PublicKey } from '@solana/web3.js'
 import { Empty, OddsChart, Skeleton, StatusBadge, Stat, Ticker } from '@/components/ui'
 import { SettlePanel, TradePanel, TxResult, useRunner } from '@/components/Trade'
-import { useCreatorStats, useMarket, usePosition, useRuleText, useTrades } from '@/lib/chain/hooks'
+import { useCreatorStats, useMarket, usePosition, useReferrer, useRuleText, useTrades } from '@/lib/chain/hooks'
+import { usesNextIdl } from '@/lib/chain/codec'
 import { useWallet } from '@/lib/chain/wallet'
 import { explorerAddr } from '@/lib/chain/program'
 import * as act from '@/lib/chain/actions'
@@ -85,6 +86,68 @@ function CreatorCard({ m }: { m: Market }) {
           <span className="num">{!p || (p.yes === 0n && p.no === 0n) ? 'None' : `YES ${usd(p.yes)} / NO ${usd(p.no)}`}</span>
         </div>
       </div>
+    </Card>
+  )
+}
+
+function ReferralCard({ m }: { m: Market }) {
+  const w = useWallet()
+  const r = useRunner()
+  const refQ = useReferrer(w.publicKey)
+  const me = w.publicKey?.toBase58() ?? ''
+  const link = useShareUrl(`/app/market/${m.id}${me ? `?ref=${me}` : ''}`)
+  const [copied, setCopied] = useState(false)
+  // Referrer share of each trade, in percent: protocol fee x referral share.
+  const earnPct = (Number(m.fees.protocolBps) * m.referralShareBps) / 10_000 / 100
+
+  const copy = async () => {
+    if (!link) return
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch {
+      /* clipboard can be blocked in embedded views */
+    }
+  }
+
+  return (
+    <Card title="Earn by sharing">
+      <p className="text-sm text-bone-dim">
+        Share this market with your referral link. When someone buys through it, you earn about{' '}
+        <span className="num text-bone">{earnPct.toFixed(2)}%</span> of their trade ({m.referralShareBps / 100}% of the protocol fee). The buyer pays the same fees either way.
+      </p>
+      {!w.publicKey ? (
+        <button className="btn btn-primary mt-4" onClick={() => void w.connect()}>Connect wallet</button>
+      ) : refQ.isLoading ? (
+        <Skeleton className="mt-4 h-10 w-full" />
+      ) : !refQ.data ? (
+        <>
+          <button className="btn btn-primary mt-4" disabled={r.busy} onClick={() => void r.run(() => act.registerReferrer(w.signer!), 'You are registered as a referrer')}>
+            {r.busy ? <><Loader2 size={16} className="animate-spin" /> Confirm in wallet...</> : 'Register as a referrer'}
+          </button>
+          <p className="mt-2 text-xs text-bone-mute">One time per wallet. It needs a small SOL deposit for the account.</p>
+        </>
+      ) : (
+        <>
+          <div className="mt-4 flex items-center gap-2">
+            <input readOnly value={link ?? ''} aria-label="Your referral link" className="num min-w-0 flex-1 border border-line bg-ink px-3 py-2.5 text-xs text-bone-dim" />
+            <button className="btn btn-ghost" disabled={!link} onClick={() => void copy()}>
+              {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <div className="mt-4 flex items-center justify-between text-sm">
+            <span className="text-bone-dim">Earned so far, all markets</span>
+            <span className="num font-semibold">{usd(refQ.data.accrued, 4)} USDC</span>
+          </div>
+          {refQ.data.accrued > 0n && (
+            <button className="btn btn-primary mt-3 w-full" disabled={r.busy} onClick={() => void r.run(() => act.claimReferral(w.signer!), 'Referral earnings claimed')}>
+              Claim {usd(refQ.data.accrued, 4)} USDC referral earnings
+            </button>
+          )}
+        </>
+      )}
+      <TxResult error={r.error} note={r.note} sig={r.sig} />
     </Card>
   )
 }
@@ -295,6 +358,7 @@ export default function MarketPage() {
 
           <CreatorCard m={m} />
           <Liquidity m={m} pos={pos} />
+          {usesNextIdl && <ReferralCard m={m} />}
 
           <Card title="Recent trades">
             {tradesFailed ? (
