@@ -3,10 +3,10 @@ import currentIdl from './idl.json'
 import nextIdl from './idl.next.json'
 
 /**
- * The app reads the deployed program's IDL. `VITE_IDL=next` switches to the referral upgrade's IDL.
- * Leave it unset until the upgraded program is deployed.
+ * The deployed program now includes referrals, so the app reads the upgraded IDL by default.
+ * Set `VITE_IDL=current` to build against the previous IDL instead.
  */
-export const usesNextIdl = import.meta.env.VITE_IDL === 'next'
+export const usesNextIdl = import.meta.env.VITE_IDL !== 'current'
 const rawIdl = usesNextIdl ? nextIdl : currentIdl
 
 /** Minimal Borsh codec driven by the Anchor IDL, so layouts always match the deployed program. */
