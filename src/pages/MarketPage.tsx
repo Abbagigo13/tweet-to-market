@@ -184,9 +184,11 @@ function BlinkPreview({ m }: { m: Market }) {
       if (!res.ok) throw new Error('The Blink endpoint did not answer.')
       return (await res.json()) as BlinkJson
     },
-    staleTime: 10_000,
+    staleTime: 0,
+    refetchInterval: 8000,
     retry: 1,
   })
+  const refetchBlink = q.refetch
 
   const press = (a: BlinkAction, i: number) => {
     const typed = amounts[i] ?? ''
@@ -201,7 +203,9 @@ function BlinkPreview({ m }: { m: Market }) {
       const body = (await res.json()) as { transaction?: string; message?: string }
       if (!res.ok || !body.transaction) throw new Error(body.message ?? 'The Blink could not build a transaction.')
       const tx = Transaction.from(Buffer.from(body.transaction, 'base64'))
-      return sendInstructions(w.signer, tx.instructions)
+      const sig = await sendInstructions(w.signer, tx.instructions)
+      void refetchBlink()
+      return sig
     }, 'Bought through the Blink')
   }
 
@@ -211,7 +215,7 @@ function BlinkPreview({ m }: { m: Market }) {
   const actions = b.links?.actions ?? []
   return (
     <div className="mt-4 border border-line bg-ink p-3">
-      <img src={sameOrigin(b.icon)} alt="" className="aspect-[1200/630] w-full border border-line object-cover" />
+      <img src={`${sameOrigin(b.icon)}${b.icon.includes('?') ? '&' : '?'}v=${q.dataUpdatedAt}`} alt="" className="aspect-[1200/630] w-full border border-line object-cover" />
       <p className="mt-3 text-sm font-semibold">{b.title}</p>
       <p className="mt-1 text-xs text-bone-dim">{b.description}</p>
       {b.disabled || actions.length === 0 ? (
@@ -228,10 +232,10 @@ function BlinkPreview({ m }: { m: Market }) {
                   onChange={(e) => setAmounts((v) => ({ ...v, [i]: e.target.value }))}
                   className="num min-w-0 flex-1 border border-line bg-ink-2 px-3 py-2 text-xs"
                 />
-                <button className="btn btn-ghost" disabled={r.busy || !(amounts[i] ?? '').trim()} onClick={() => press(a, i)}>{a.label}</button>
+                <button className="btn btn-ghost text-bone" disabled={r.busy || !(amounts[i] ?? '').trim()} onClick={() => press(a, i)}>{a.label}</button>
               </div>
             ) : (
-              <button key={a.href} className="btn btn-ghost" disabled={r.busy} onClick={() => press(a, i)}>{a.label}</button>
+              <button key={a.href} className="btn btn-ghost text-bone" disabled={r.busy} onClick={() => press(a, i)}>{a.label}</button>
             ),
           )}
         </div>
