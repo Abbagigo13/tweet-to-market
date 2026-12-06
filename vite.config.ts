@@ -10,16 +10,37 @@ function devApi(): Plugin {
     configureServer(server) {
       const env = loadEnv('development', process.cwd(), '')
       if (env.COINGECKO_API_KEY) process.env.COINGECKO_API_KEY = env.COINGECKO_API_KEY
+      const resolveApi = (path: string): string | null => {
+        if (path === '/api/news') return '/api/news.ts'
+        if (path === '/api/prices') return '/api/prices.ts'
+        if (path === '/api/actions/icon') return '/api/actions/icon.ts'
+        if (/^\/api\/actions\/market\/[^/]+$/.test(path)) return '/api/actions/market/[id].ts'
+        return null
+      }
       server.middlewares.use(async (req, res, next) => {
         const url = req.url ?? ''
-        const route = url.startsWith('/api/news') ? '/api/news.ts' : url.startsWith('/api/prices') ? '/api/prices.ts' : null
+        const route = resolveApi(url.split('?')[0])
         if (!route) return next()
         try {
-          const mod = (await server.ssrLoadModule(route)) as { GET: () => Promise<Response> }
-          const out = await mod.GET()
+          const method = req.method ?? 'GET'
+          const chunks: Buffer[] = []
+          for await (const c of req) chunks.push(Buffer.from(c as Uint8Array))
+          const body = chunks.length ? Buffer.concat(chunks) : undefined
+          const request = new Request(`http://localhost:5173${url}`, {
+            method,
+            headers: { 'content-type': 'application/json' },
+            body: method === 'GET' || method === 'HEAD' ? undefined : body,
+          })
+          const mod = (await server.ssrLoadModule(route)) as Record<string, (r: Request) => Promise<Response> | Response>
+          const handler = mod[method]
+          if (!handler) {
+            res.statusCode = 405
+            return res.end()
+          }
+          const out = await handler(request)
           res.statusCode = out.status
           out.headers.forEach((v, k) => res.setHeader(k, v))
-          res.end(await out.text())
+          res.end(Buffer.from(await out.arrayBuffer()))
         } catch (e) {
           res.statusCode = 500
           res.setHeader('content-type', 'application/json')

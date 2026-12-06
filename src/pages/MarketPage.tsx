@@ -152,6 +152,50 @@ function ReferralCard({ m }: { m: Market }) {
   )
 }
 
+function BlinkCard({ m }: { m: Market }) {
+  const w = useWallet()
+  const refQ = useReferrer(w.publicKey)
+  // Carry your referral wallet in the link only when you are registered.
+  const ref = usesNextIdl && refQ.data && w.publicKey ? `?ref=${w.publicKey.toBase58()}` : ''
+  const link = useShareUrl(`/api/actions/market/${m.id}${ref}`)
+  const [copied, setCopied] = useState(false)
+
+  const copy = async () => {
+    if (!link) return
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch {
+      /* clipboard can be blocked in embedded views */
+    }
+  }
+
+  return (
+    <Card title="Share as a Blink">
+      <p className="text-sm text-bone-dim">
+        This link shows live YES and NO prices with buy buttons in apps and wallets that support Solana Blinks, so people can trade from the post. It supports buying only. Selling and claiming happen here.
+      </p>
+      <div className="mt-4 flex items-center gap-2">
+        <input readOnly value={link ?? ''} aria-label="Blink link" className="num min-w-0 flex-1 border border-line bg-ink px-3 py-2.5 text-xs text-bone-dim" />
+        <button className="btn btn-ghost" disabled={!link} onClick={() => void copy()}>
+          {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      {link && (
+        <a
+          className="mt-3 inline-flex items-center gap-1.5 text-xs text-bone-dim underline underline-offset-2 hover:text-bone"
+          href={`https://dial.to/?action=${encodeURIComponent(`solana-action:${link}`)}&cluster=devnet`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Preview this Blink on dial.to <ExternalLink size={12} />
+        </a>
+      )}
+    </Card>
+  )
+}
+
 function Liquidity({ m, pos }: { m: Market; pos: Position }) {
   const w = useWallet()
   const r = useRunner()
@@ -359,6 +403,7 @@ export default function MarketPage() {
           <CreatorCard m={m} />
           <Liquidity m={m} pos={pos} />
           {usesNextIdl && <ReferralCard m={m} />}
+          {m.status === 'open' && <BlinkCard m={m} />}
 
           <Card title="Recent trades">
             {tradesFailed ? (

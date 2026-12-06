@@ -145,17 +145,18 @@ export default function Docs() {
         </Block>
 
         <Block id="api" title="API reference">
-          <p>These endpoints are the planned Blink surface. They are specified here so the frontend and the program line up, and they go live when the devnet program is connected. No API key or login is required: the trader signs the returned transaction.</p>
+          <p>Each market has a Blink: a Solana Action that Blink-capable wallets and apps can show as buy buttons. It supports buying only. Selling, resolving and claiming happen on the website. These endpoints are live on devnet and need no API key or login: the trader signs the returned transaction.</p>
           <Table
             head={['Endpoint', 'Returns']}
             rows={[
-              ['GET /api/actions/market/{market}', 'Title, icon, live YES and NO prices, and action buttons (Buy YES or NO for $1, $5, $10, or a custom amount).'],
-              ['POST /api/actions/market/{market}/buy', 'An unsigned transaction. Query: side (yes or no), amount (USDC). Includes a 1% slippage floor.'],
-              ['GET /actions.json', 'Maps market page URLs to Blink endpoints so shared links unfurl as Blinks.'],
+              ['GET /api/actions/market/{market}', 'Title, a live image with YES and NO prices, and buttons: Buy YES or NO for $1 or $5, or a custom amount. Closed markets show a disabled button.'],
+              ['POST /api/actions/market/{market}?side=yes&amount=5', 'An unsigned buy transaction for the wallet in the body. Opens the position if needed and allows 1% slippage. Optional ref=<wallet> credits a referrer.'],
+              ['GET /api/actions/icon?id={market}', 'The market card image (SVG) used by the Blink.'],
+              ['GET /actions.json', 'Maps market page URLs to the Blink endpoint, so a shared market link can unfurl as a Blink.'],
             ]}
           />
-          <Code label="example request">{`POST /api/actions/market/<MARKET_PUBKEY>/buy?side=yes&amount=5\n{ "account": "<TRADER_WALLET_PUBKEY>" }`}</Code>
-          <Code label="example response">{`{\n  "transaction": "<base64 unsigned transaction>",\n  "message": "Buy YES for 5.00 USDC"\n}`}</Code>
+          <Code label="example request">{`POST /api/actions/market/<MARKET_PUBKEY>?side=yes&amount=5\n{ "account": "<TRADER_WALLET_PUBKEY>" }`}</Code>
+          <Code label="example response">{`{\n  "type": "transaction",\n  "transaction": "<base64 unsigned transaction>",\n  "message": "Buy about 9.80 YES shares for $5.00 (1% slippage allowed)."\n}`}</Code>
         </Block>
 
         <Block id="security" title="Security model">

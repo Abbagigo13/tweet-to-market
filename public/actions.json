@@ -1,0 +1,6 @@
+{
+  "rules": [
+    { "pathPattern": "/app/market/*", "apiPath": "/api/actions/market/*" },
+    { "pathPattern": "/api/actions/market/**", "apiPath": "/api/actions/market/**" }
+  ]
+}

@@ -44,13 +44,13 @@ const FACTS = [
 const STEPS = [
   { n: '01', t: 'Spot a claim', d: 'Someone tweets a prediction, a dare, or a deadline. Paste the link or reply to it.' },
   { n: '02', t: 'Open the market', d: 'Write the question and the exact resolution rule, set a close time, and seed it with USDC.' },
-  { n: '03', t: 'Trade inside the tweet', d: 'A Blink puts YES and NO buttons under the post. Anyone with a Solana wallet can buy or sell.' },
-  { n: '04', t: 'Resolve and claim', d: 'After close the creator calls the outcome, or a price feed settles it. Winners claim 1 USDC per share. A silent creator loses the bond.' },
+  { n: '03', t: 'Trade inside the tweet', d: 'Share the market link. A Blink-capable wallet shows YES and NO buy buttons right under the post, so people trade without leaving the feed.' },
+  { n: '04', t: 'Resolve and claim', d: 'After close the creator calls the outcome. Winners claim 1 USDC per share. A silent creator loses the bond.' },
 ]
 
 const FEATURES: { i: typeof Link2; t: string; d: string; soon?: boolean }[] = [
   { i: AtSign, t: 'Tweet to market', d: 'Any status link becomes a market page with a stable URL you can share back to the thread.' },
-  { i: Link2, t: 'Blink trading', d: 'Prices and buttons render under the tweet. The trader signs one transaction, nothing else.' },
+  { i: Link2, t: 'Blink trading', d: 'Every market has a Blink with live prices and buy buttons. The trader signs one transaction. Buying only for now.' },
   { i: Scale, t: 'Constant-product pool', d: 'A simple pool prices every trade. Prices stay between 0 and 1 and the pool never runs dry.' },
   { i: Lock, t: 'Immutable program', d: 'No upgrade key after launch. Fees are snapshotted per market, so rules cannot change under a trader.' },
   { i: Lock, t: 'Exits never freeze', d: 'A pause key can stop new trades. Redeeming, removing liquidity and claiming always stay open.' },
@@ -66,7 +66,7 @@ const FAQ = [
   { q: 'Is this live on mainnet?', a: 'No. It runs on Solana devnet with test USDC. Mainnet comes only after an independent review.' },
   { q: 'What are the fees?', a: 'Defaults are 0.5% to the creator, 1.0% to liquidity providers and 0.5% to the protocol on each trade, fixed when the market opens. Each is capped at 2%. There is no fee on claims.' },
   { q: 'Can the team take my funds?', a: 'No path in the program lets an admin or pauser move USDC or change an outcome. The program is locked after launch.' },
-  { q: 'Why Solana?', a: 'Sub-cent fees and fast confirmation make small bets under a tweet practical, and Blinks let the trade happen inside the feed.' },
+  { q: 'Why Solana?', a: 'Sub-cent fees and fast confirmation make small bets under a tweet practical, and Blinks let a buy happen inside the feed, for wallets that support them.' },
 ]
 
 export default function Landing() {
@@ -166,7 +166,7 @@ export default function Landing() {
       <Section id="architecture" eyebrow="Architecture" title="One program, one vault per market, no oracle">
         <div className="grid items-stretch gap-3 md:grid-cols-4">
           {[
-            { i: AtSign, t: 'X post', d: 'The tweet and its reply bot' },
+            { i: AtSign, t: 'X post', d: 'The tweet and your shared link' },
             { i: Link2, t: 'Blink API', d: 'Builds an unsigned transaction' },
             { i: Wallet, t: 'Trader wallet', d: 'Signs one instruction' },
             { i: Database, t: 'Market program', d: 'Pool, vault and positions' },
