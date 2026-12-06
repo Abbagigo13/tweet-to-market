@@ -27,6 +27,8 @@ export interface Market {
   bond: bigint
   bondState: BondState
   kind: 'manual' | 'price'
+  /** Share of the protocol fee paid to a referrer, in basis points of that fee. */
+  referralShareBps: number
 }
 
 const OUTCOMES: Outcome[] = ['none', 'yes', 'no', 'invalid']
@@ -62,6 +64,7 @@ export function toMarket(row: MarketRow): Market {
     bond: a.bond_held,
     bondState: BOND_STATES[a.bond_state] ?? 'held',
     kind: a.kind === 1 ? 'price' : 'manual',
+    referralShareBps: a.referral_share_bps,
   }
 }
 
