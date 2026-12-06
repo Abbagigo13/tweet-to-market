@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Check, Copy, ExternalLink, Loader2 } from 'lucide-react'
-import { PublicKey } from '@solana/web3.js'
+import { PublicKey, Transaction } from '@solana/web3.js'
+import { useQuery } from '@tanstack/react-query'
 import { Empty, OddsChart, Skeleton, StatusBadge, Stat, Ticker } from '@/components/ui'
 import { SettlePanel, TradePanel, TxResult, useRunner } from '@/components/Trade'
 import { useCreatorStats, useMarket, usePosition, useReferrer, useRuleText, useTrades } from '@/lib/chain/hooks'
 import { usesNextIdl } from '@/lib/chain/codec'
 import { useWallet } from '@/lib/chain/wallet'
-import { explorerAddr } from '@/lib/chain/program'
+import { explorerAddr, sendInstructions } from '@/lib/chain/program'
 import * as act from '@/lib/chain/actions'
 import type { Market, Position } from '@/lib/chain/view'
 import { priceYes, totalBps } from '@/lib/pool'
@@ -152,6 +153,95 @@ function ReferralCard({ m }: { m: Market }) {
   )
 }
 
+interface BlinkAction {
+  label: string
+  href: string
+  parameters?: { name: string; label?: string }[]
+}
+interface BlinkJson {
+  icon: string
+  title: string
+  description: string
+  label: string
+  disabled?: boolean
+  links?: { actions: BlinkAction[] }
+}
+
+const sameOrigin = (u: string) => {
+  const x = new URL(u, window.location.origin)
+  return `${x.pathname}${x.search}`
+}
+
+/** A small Blink client: reads the market's Action, shows its buttons, and signs the transaction it returns. */
+function BlinkPreview({ m }: { m: Market }) {
+  const w = useWallet()
+  const r = useRunner()
+  const [amounts, setAmounts] = useState<Record<number, string>>({})
+  const q = useQuery({
+    queryKey: ['blink', m.id],
+    queryFn: async () => {
+      const res = await fetch(`/api/actions/market/${m.id}`)
+      if (!res.ok) throw new Error('The Blink endpoint did not answer.')
+      return (await res.json()) as BlinkJson
+    },
+    staleTime: 10_000,
+    retry: 1,
+  })
+
+  const press = (a: BlinkAction, i: number) => {
+    const typed = amounts[i] ?? ''
+    void r.run(async () => {
+      if (!w.publicKey || !w.signer) throw new Error('Connect your wallet first.')
+      const href = a.parameters ? a.href.replace('{amount}', encodeURIComponent(typed)) : a.href
+      const res = await fetch(sameOrigin(href), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ account: w.publicKey.toBase58() }),
+      })
+      const body = (await res.json()) as { transaction?: string; message?: string }
+      if (!res.ok || !body.transaction) throw new Error(body.message ?? 'The Blink could not build a transaction.')
+      const tx = Transaction.from(Buffer.from(body.transaction, 'base64'))
+      return sendInstructions(w.signer, tx.instructions)
+    }, 'Bought through the Blink')
+  }
+
+  if (q.isLoading) return <Skeleton className="mt-4 h-48 w-full" />
+  if (q.isError || !q.data) return <p className="mt-4 text-sm text-bad">Could not load the Blink. Try again in a moment.</p>
+  const b = q.data
+  const actions = b.links?.actions ?? []
+  return (
+    <div className="mt-4 border border-line bg-ink p-3">
+      <img src={sameOrigin(b.icon)} alt="" className="aspect-[1200/630] w-full border border-line object-cover" />
+      <p className="mt-3 text-sm font-semibold">{b.title}</p>
+      <p className="mt-1 text-xs text-bone-dim">{b.description}</p>
+      {b.disabled || actions.length === 0 ? (
+        <button className="btn btn-ghost mt-3 w-full" disabled>{b.label}</button>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {actions.map((a, i) =>
+            a.parameters ? (
+              <div key={a.href} className="col-span-2 flex gap-2">
+                <input
+                  inputMode="decimal"
+                  placeholder={a.parameters[0]?.label ?? 'USDC amount'}
+                  value={amounts[i] ?? ''}
+                  onChange={(e) => setAmounts((v) => ({ ...v, [i]: e.target.value }))}
+                  className="num min-w-0 flex-1 border border-line bg-ink-2 px-3 py-2 text-xs"
+                />
+                <button className="btn btn-ghost" disabled={r.busy || !(amounts[i] ?? '').trim()} onClick={() => press(a, i)}>{a.label}</button>
+              </div>
+            ) : (
+              <button key={a.href} className="btn btn-ghost" disabled={r.busy} onClick={() => press(a, i)}>{a.label}</button>
+            ),
+          )}
+        </div>
+      )}
+      {r.busy && <p className="mt-2 text-xs text-bone-dim">Confirm in your wallet...</p>}
+      <TxResult error={r.error} note={r.note} sig={r.sig} />
+    </div>
+  )
+}
+
 function BlinkCard({ m }: { m: Market }) {
   const w = useWallet()
   const refQ = useReferrer(w.publicKey)
@@ -159,6 +249,7 @@ function BlinkCard({ m }: { m: Market }) {
   const ref = usesNextIdl && refQ.data && w.publicKey ? `?ref=${w.publicKey.toBase58()}` : ''
   const link = useShareUrl(`/api/actions/market/${m.id}${ref}`)
   const [copied, setCopied] = useState(false)
+  const [tryIt, setTryIt] = useState(false)
 
   const copy = async () => {
     if (!link) return
@@ -192,6 +283,10 @@ function BlinkCard({ m }: { m: Market }) {
           Preview this Blink on dial.to <ExternalLink size={12} />
         </a>
       )}
+      <button className="btn btn-ghost mt-3 w-full" onClick={() => setTryIt((v) => !v)}>
+        {tryIt ? 'Hide the Blink' : 'Try the Blink here'}
+      </button>
+      {tryIt && <BlinkPreview m={m} />}
     </Card>
   )
 }
