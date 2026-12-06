@@ -1,4 +1,4 @@
-import { getPrices } from './_news'
+import { getPrices } from './_news.js'
 
 export async function GET(): Promise<Response> {
   try {
